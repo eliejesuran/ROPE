@@ -2,19 +2,18 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
   StyleSheet, KeyboardAvoidingView, Platform, Alert,
-  ActivityIndicator, AppState,
+  ActivityIndicator, AppState, Modal,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { api } from '../services/api';
 import { useAuth } from '../services/authContext';
 import {
   decryptMessage,
-  getConversationKey,
-  x3dhInitiator, x3dhResponder,
   hasDRState, drCanSend, drEncrypt, drDecrypt,
   getKnownPeerIk, setKnownPeerIk, wipeConversationCrypto,
   type DRHeader,
 } from '../services/crypto';
+import { ensureSession } from '../services/session';
 import { getPlaintext, setPlaintext } from '../services/messageStore';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
@@ -50,6 +49,15 @@ interface Props {
 
 type KeyStatus = 'establishing' | 'ready' | 'error';
 
+type ReportReason = 'harassment' | 'spam' | 'illegal' | 'other';
+
+const REPORT_REASONS: Array<{ value: ReportReason; label: string }> = [
+  { value: 'harassment', label: 'Harcèlement ou menaces' },
+  { value: 'spam', label: 'Spam ou arnaque' },
+  { value: 'illegal', label: 'Contenu illégal' },
+  { value: 'other', label: 'Autre' },
+];
+
 function formatExpiry(expiresAt: string): string {
   const ms = new Date(expiresAt).getTime() - Date.now();
   if (ms <= 0) return 'expiré';
@@ -71,6 +79,8 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   const [hasMore, setHasMore] = useState(true);    // older pages left to fetch
   const [tick, setTick] = useState(0);             // re-render driver for 🔥 countdowns
   const [identityChanged, setIdentityChanged] = useState(false); // reset-protocol banner
+  const [blocked, setBlocked] = useState(false);       // contact bloqué par moi
+  const [reportOpen, setReportOpen] = useState(false); // choix du motif de signalement
   const flatListRef = useRef<FlatList>(null);
   const loadingOlder = useRef(false);
   const suppressAutoScroll = useRef(false);        // pagination prepend must not yank to bottom
@@ -195,61 +205,19 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       }
     } catch { /* offline or contact has no bundle yet — keep local state */ }
 
-    // Usable session = conversation key + Double Ratchet state
-    if ((await getConversationKey(convId)) && (await hasDRState(convId))) {
-      setDrReady(await drCanSend(convId));
-      setKeyStatus('ready');
-      return;
-    }
-
-    // No usable session — establish one via X3DH
+    // Session réconciliée avec ce que le serveur détient (services/session.ts) :
+    // une session locale non confirmée par le serveur est reconstruite.
     setKeyStatus('establishing');
     try {
-      let initData:
-        { initiatorId: string; ikPub: string; ekPub: string; opkId: number | null; spkId: number | null } | null = null;
-      try { initData = await api.keys.getX3DHInit(convId); } catch { /* no init yet */ }
-
-      if (initData) {
-        // Become responder: the other party already posted the X3DH init
-        await x3dhResponder(convId, initData);
-      } else {
-        // Become initiator: fetch contact's bundle and post the X3DH init
-        const bundle   = await api.keys.getBundle(conversation.contact_id);
-        const myIkPub  = (await SecureStore.getItemAsync('ik_pub'))!;
-        const { ekPub, opkId, spkId } = await x3dhInitiator(convId, bundle);
-
-        try {
-          await api.keys.postX3DHInit(convId, { ikPub: myIkPub, ekPub, opkId, spkId });
-        } catch (err: any) {
-          if (err.message === 'X3DH init already exists') {
-            try {
-              // Race: the other party posted first — become responder
-              const lateInit = await api.keys.getX3DHInit(convId);
-              await x3dhResponder(convId, lateInit);
-            } catch (e: any) {
-              if (e.message === 'No X3DH init found') {
-                // WE are the recorded initiator but lost the local session
-                // (reinstall): the stored init is unrecoverable for everyone.
-                // Invalidate it and post our fresh one instead.
-                await api.keys.deleteX3DHInit(convId);
-                await api.keys.postX3DHInit(convId, { ikPub: myIkPub, ekPub, opkId, spkId });
-              } else {
-                throw e;
-              }
-            }
-          } else {
-            throw err;
-          }
-        }
-      }
-
+      const myIkPub = (await SecureStore.getItemAsync('ik_pub'))!;
+      await ensureSession(convId, user!.id, conversation.contact_id, myIkPub, api.keys);
       setDrReady(await drCanSend(convId));
       setKeyStatus('ready');
     } catch (err: any) {
       console.error('[X3DH] Session establishment failed', err.message);
       setKeyStatus('error');
     }
-  }, [convId, conversation.contact_id]);
+  }, [convId, conversation.contact_id, user]);
 
   useEffect(() => {
     identityRecheckDone.current = false;
@@ -315,6 +283,62 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     };
   }, [convId]);
 
+  // ── Signalement et blocage ────────────────────────────────────────────────
+  const contactId = conversation.contact_id;
+
+  useEffect(() => {
+    api.moderation.blockedIds()
+      .then(ids => setBlocked(ids.includes(contactId)))
+      .catch(() => {});
+  }, [contactId]);
+
+  const toggleBlock = () => {
+    if (blocked) {
+      api.moderation.unblock(contactId)
+        .then(() => setBlocked(false))
+        .catch((err: any) => Alert.alert('Échec', err.message));
+      return;
+    }
+    Alert.alert(
+      'Bloquer ce contact ?',
+      'Vous ne recevrez plus ses messages et il ne pourra plus vous écrire. Vous pourrez le débloquer à tout moment.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Bloquer',
+          style: 'destructive',
+          onPress: () => api.moderation.block(contactId)
+            .then(() => setBlocked(true))
+            .catch((err: any) => Alert.alert('Échec', err.message)),
+        },
+      ]
+    );
+  };
+
+  const sendReport = async (reason: ReportReason) => {
+    setReportOpen(false);
+    try {
+      await api.moderation.report(convId, reason);
+      Alert.alert('Merci', 'Votre signalement a bien été envoyé. Notre équipe l\'examinera.');
+    } catch (err: any) {
+      Alert.alert('Échec', err.message);
+    }
+  };
+
+  const openContactMenu = () => {
+    Alert.alert(
+      conversation.display_name || `+·······${conversation.phone_last4}`,
+      undefined,
+      [
+        { text: 'Signaler', onPress: () => setReportOpen(true) },
+        blocked
+          ? { text: 'Débloquer', onPress: toggleBlock }
+          : { text: 'Bloquer', style: 'destructive', onPress: toggleBlock },
+        { text: 'Annuler', style: 'cancel' },
+      ]
+    );
+  };
+
   // ── Send message ──────────────────────────────────────────────────────────
   const handleSend = async () => {
     if (!input.trim() || !drReady || sending) return;
@@ -362,7 +386,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   };
 
   const isEstablished = keyStatus === 'ready';
-  const canTypeAndSend = isEstablished && drReady;
+  const canTypeAndSend = isEstablished && drReady && !blocked;
 
   return (
     <KeyboardAvoidingView
@@ -388,9 +412,24 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         {keyStatus === 'establishing' && (
           <ActivityIndicator color="#4f9eff" size="small" style={{ marginRight: 4 }} />
         )}
+        <TouchableOpacity
+          onPress={openContactMenu}
+          style={styles.menuBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Options du contact"
+        >
+          <Text style={styles.menuText}>⋯</Text>
+        </TouchableOpacity>
       </View>
 
       {/* Statut */}
+      {blocked && (
+        <View style={[styles.statusBanner, styles.statusBannerWarn]}>
+          <Text style={styles.statusText}>
+            Contact bloqué. Débloquez-le pour échanger à nouveau.
+          </Text>
+        </View>
+      )}
       {keyStatus === 'establishing' && (
         <View style={styles.statusBanner}>
           <Text style={styles.statusText}>
@@ -459,7 +498,8 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         <TextInput
           style={[styles.textInput, !canTypeAndSend && styles.textInputDisabled]}
           placeholder={
-            keyStatus === 'establishing' ? 'Chiffrement en cours…'
+            blocked                       ? 'Contact bloqué'
+            : keyStatus === 'establishing' ? 'Chiffrement en cours…'
             : keyStatus === 'error'       ? 'Chiffrement non disponible'
             : !drReady                    ? 'En attente du premier message…'
             :                              'Message…'
@@ -483,6 +523,39 @@ export default function ChatScreen({ conversation, onBack }: Props) {
           }
         </TouchableOpacity>
       </View>
+
+      {/* Choix du motif de signalement */}
+      <Modal
+        visible={reportOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReportOpen(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalBackdrop}
+          activeOpacity={1}
+          onPress={() => setReportOpen(false)}
+        >
+          <View style={styles.modalSheet}>
+            <Text style={styles.modalTitle}>Signaler ce contact</Text>
+            <Text style={styles.modalText}>
+              Seul le motif est transmis. Le contenu de vos messages n'est jamais envoyé au serveur.
+            </Text>
+            {REPORT_REASONS.map(r => (
+              <TouchableOpacity
+                key={r.value}
+                style={styles.modalOption}
+                onPress={() => sendReport(r.value)}
+              >
+                <Text style={styles.modalOptionText}>{r.label}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity style={styles.modalCancel} onPress={() => setReportOpen(false)}>
+              <Text style={styles.modalCancelText}>Annuler</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -496,6 +569,25 @@ const styles = StyleSheet.create({
   },
   backBtn: { padding: 4 },
   backText: { color: '#4f9eff', fontSize: 22 },
+  menuBtn: { paddingHorizontal: 10, paddingVertical: 4 },
+  menuText: { color: '#4f9eff', fontSize: 22, fontWeight: '700' },
+  modalBackdrop: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'flex-end', padding: 12,
+  },
+  modalSheet: {
+    backgroundColor: '#161622', borderRadius: 16,
+    borderWidth: 1, borderColor: '#2a2a40', padding: 16, gap: 8,
+  },
+  modalTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  modalText: { color: '#aaa', fontSize: 13, lineHeight: 18, marginBottom: 6 },
+  modalOption: {
+    backgroundColor: '#1a1a2e', borderRadius: 12,
+    paddingVertical: 14, paddingHorizontal: 14,
+  },
+  modalOptionText: { color: '#fff', fontSize: 15 },
+  modalCancel: { paddingVertical: 12, alignItems: 'center' },
+  modalCancelText: { color: '#4f9eff', fontSize: 15, fontWeight: '700' },
   headerInfo: { flex: 1 },
   headerName: { color: '#fff', fontSize: 16, fontWeight: '700' },
   headerSub: { color: '#3a7a3a', fontSize: 11, marginTop: 2 },

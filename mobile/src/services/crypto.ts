@@ -200,7 +200,23 @@ export async function generateOneTimePreKeys(
  * initializes the Double Ratchet state as initiator.
  * Returns the ephemeral key and OPK ID that Bob needs to reproduce the SK.
  */
-export async function x3dhInitiator(
+export interface PreparedX3DHInitiator {
+  ekPub: string;
+  opkId: number | null;
+  spkId: number;
+  /** Persiste la session. À appeler UNIQUEMENT après que le serveur a accepté l'init. */
+  commit(): Promise<void>;
+}
+
+/**
+ * X3DH initiator (Alice), étape 1 : calcule SK et l'init SANS rien persister.
+ *
+ * Persister avant l'accord du serveur créait une session que le serveur ne
+ * connaît pas. Si le POST de l'init échouait (ou perdait la course contre le
+ * pair), l'appareil gardait un ratchet d'initiateur que personne ne pouvait
+ * dériver : il chiffrait des messages illisibles pour le pair, sans erreur.
+ */
+export async function prepareX3DHInitiator(
   conversationId: string,
   theirBundle: {
     ikPub:        string;
@@ -210,7 +226,7 @@ export async function x3dhInitiator(
     spkId:        number;
     opk:          { id: number; pub: string } | null;
   }
-): Promise<{ ekPub: string; opkId: number | null; spkId: number }> {
+): Promise<PreparedX3DHInitiator> {
   // Verify SPK signature — guards against server-side MITM
   const spkPubBytes    = b64ToU8(theirBundle.spkPub);
   const sigBytes       = b64ToU8(theirBundle.spkSig);
@@ -235,19 +251,36 @@ export async function x3dhInitiator(
   }
 
   const sk = hkdf(sha256, concatU8(...parts), undefined, 'ROPE_X3DH_v1', KEY_SIZE);
-  await storeConversationKey(conversationId, uint8ArrayToBase64(sk));
-  // Pin the peer's identity key — a future mismatch means reinstall/new
-  // device, and the session must be re-established (reset protocol)
-  await setKnownPeerIk(conversationId, theirBundle.ikPub);
-
-  // Initialize Double Ratchet as initiator — can send immediately
-  await initDRAsInitiator(conversationId, sk, spkBPub);
+  const ekPubB64 = uint8ArrayToBase64(ekPub);
 
   return {
-    ekPub: uint8ArrayToBase64(ekPub),
+    ekPub: ekPubB64,
     opkId: theirBundle.opk?.id ?? null,
     spkId: theirBundle.spkId,
+    commit: async () => {
+      await storeConversationKey(conversationId, uint8ArrayToBase64(sk));
+      // Pin the peer's identity key — a future mismatch means reinstall/new
+      // device, and the session must be re-established (reset protocol)
+      await setKnownPeerIk(conversationId, theirBundle.ikPub);
+      // Initialize Double Ratchet as initiator — can send immediately
+      await initDRAsInitiator(conversationId, sk, spkBPub);
+      await setSessionRole(conversationId, { role: 'initiator', ekPub: ekPubB64 });
+    },
   };
+}
+
+/**
+ * Raccourci : prépare puis persiste immédiatement. Pour les usages qui ne
+ * passent pas par le serveur (tests). Le parcours réel utilise
+ * prepareX3DHInitiator + commit() après acceptation de l'init.
+ */
+export async function x3dhInitiator(
+  conversationId: string,
+  theirBundle: Parameters<typeof prepareX3DHInitiator>[1],
+): Promise<{ ekPub: string; opkId: number | null; spkId: number }> {
+  const prepared = await prepareX3DHInitiator(conversationId, theirBundle);
+  await prepared.commit();
+  return { ekPub: prepared.ekPub, opkId: prepared.opkId, spkId: prepared.spkId };
 }
 
 /**
@@ -295,6 +328,7 @@ export async function x3dhResponder(
   const dh3 = x25519.getSharedSecret(spkPriv, ekAPub);  // DH(SPK_B, EK_A)
 
   const parts: Uint8Array[] = [new Uint8Array(32).fill(0xff), dh1, dh2, dh3];
+  let consumedOpkId: number | null = null;
   if (initData.opkId !== null) {
     const opkPrivStr = await SecureStore.getItemAsync(`opk_priv_${initData.opkId}`);
     // A missing OPK private key would silently derive a DIFFERENT SK than the
@@ -303,7 +337,7 @@ export async function x3dhResponder(
       throw new Error(`X3DH: OPK ${initData.opkId} private key missing — cannot derive session`);
     }
     parts.push(x25519.getSharedSecret(b64ToU8(opkPrivStr), ekAPub)); // DH(OPK_B, EK_A)
-    await SecureStore.deleteItemAsync(`opk_priv_${initData.opkId}`); // OPK consumed
+    consumedOpkId = initData.opkId;
   }
 
   const sk = hkdf(sha256, concatU8(...parts), undefined, 'ROPE_X3DH_v1', KEY_SIZE);
@@ -314,6 +348,13 @@ export async function x3dhResponder(
   // Initialize Double Ratchet as responder — CKs=null until first message
   // received. DHs MUST be the same SPK pair used in the X3DH above.
   await initDRAsResponder(conversationId, sk, spkPrivStr, spkPubStr);
+  await setSessionRole(conversationId, { role: 'responder', ekPub: initData.ekPub });
+
+  // OPK consommée seulement une fois la session persistée : un échec plus haut
+  // ne doit pas faire perdre la clé privée sans laisser de session derrière.
+  if (consumedOpkId !== null) {
+    await SecureStore.deleteItemAsync(`opk_priv_${consumedOpkId}`);
+  }
 }
 
 // ── Double Ratchet ────────────────────────────────────────────────────────────
@@ -642,6 +683,26 @@ export async function getConversationKey(conversationId: string): Promise<string
 // later reports a different IK, the contact reinstalled (or changed device):
 // the local ratchet can never re-synchronise and must be torn down.
 
+// ── Rôle de session (initiateur / répondeur) ─────────────────────────────────
+// Enregistré UNIQUEMENT quand la session est réellement établie (après accord
+// du serveur côté initiateur, après dérivation du SK côté répondeur). L'EK
+// publique sert à vérifier, au démarrage, que l'init du serveur est bien celle
+// sur laquelle cette session repose.
+
+export interface SessionRole {
+  role:  'initiator' | 'responder';
+  ekPub: string;
+}
+
+export async function getSessionRole(conversationId: string): Promise<SessionRole | null> {
+  const raw = await SecureStore.getItemAsync(`session_role_${conversationId}`);
+  return raw ? (JSON.parse(raw) as SessionRole) : null;
+}
+
+async function setSessionRole(conversationId: string, role: SessionRole): Promise<void> {
+  await SecureStore.setItemAsync(`session_role_${conversationId}`, JSON.stringify(role));
+}
+
 export async function getKnownPeerIk(conversationId: string): Promise<string | null> {
   return SecureStore.getItemAsync(`peer_ik_${conversationId}`);
 }
@@ -656,6 +717,7 @@ export async function setKnownPeerIk(conversationId: string, ikPub: string): Pro
  * is intentionally kept — old messages stay readable.
  */
 export async function wipeConversationCrypto(conversationId: string): Promise<void> {
+  await SecureStore.deleteItemAsync(`session_role_${conversationId}`);
   await SecureStore.deleteItemAsync(`conv_key_${conversationId}`);
   await SecureStore.deleteItemAsync(`dr_${conversationId}`);  // legacy location
   await deleteJSON(`dr_${conversationId}`);
@@ -669,6 +731,7 @@ export async function wipeConversationCrypto(conversationId: string): Promise<vo
  */
 export async function wipeAllCryptoState(): Promise<void> {
   for (const convId of await getRegisteredConversations()) {
+    await SecureStore.deleteItemAsync(`session_role_${convId}`);
     await SecureStore.deleteItemAsync(`conv_key_${convId}`);
     await SecureStore.deleteItemAsync(`dr_${convId}`);  // legacy location
     await deleteJSON(`dr_${convId}`);

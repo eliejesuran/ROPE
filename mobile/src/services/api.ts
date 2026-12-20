@@ -105,10 +105,18 @@ export const api = {
         body: JSON.stringify({ conversationId, ...data }),
       }),
 
-    getX3DHInit: (conversationId: string) =>
-      request<{ initiatorId: string; ikPub: string; ekPub: string; opkId: number | null; spkId: number | null }>(
-        `/api/keys/x3dh-init/${conversationId}`
-      ),
+    /** null s'il n'existe aucune init pour cette conversation. */
+    getX3DHInit: async (conversationId: string):
+      Promise<{ initiatorId: string; ikPub: string; ekPub: string; opkId: number | null; spkId: number | null } | null> => {
+      try {
+        return await request<{ initiatorId: string; ikPub: string; ekPub: string; opkId: number | null; spkId: number | null }>(
+          `/api/keys/x3dh-init/${conversationId}`
+        );
+      } catch (err: any) {
+        if (err.message === 'No X3DH init found') return null;
+        throw err;
+      }
+    },
 
     deleteX3DHInit: (conversationId: string) =>
       request(`/api/keys/x3dh-init/${conversationId}`, { method: 'DELETE' }),
@@ -130,5 +138,26 @@ export const api = {
         method: 'DELETE',
         body: JSON.stringify({ token }),
       }),
+  },
+
+  moderation: {
+    // Seul le motif est transmis, jamais le contenu des messages
+    report: (conversationId: string, reason: 'harassment' | 'spam' | 'illegal' | 'other') =>
+      request<{ success: boolean }>('/api/moderation/reports', {
+        method: 'POST',
+        body: JSON.stringify({ conversationId, reason }),
+      }),
+
+    blockedIds: async () =>
+      (await request<{ blockedIds: string[] }>('/api/moderation/blocks')).blockedIds,
+
+    block: (userId: string) =>
+      request<{ success: boolean }>('/api/moderation/blocks', {
+        method: 'POST',
+        body: JSON.stringify({ userId }),
+      }),
+
+    unblock: (userId: string) =>
+      request<{ success: boolean }>(`/api/moderation/blocks/${userId}`, { method: 'DELETE' }),
   },
 };

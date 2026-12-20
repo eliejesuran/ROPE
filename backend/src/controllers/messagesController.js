@@ -33,6 +33,20 @@ exports.sendMessage = async (req, res) => {
     }
 
     const conv = convRows[0];
+    const recipientId = conv.participant_a === senderId
+      ? conv.participant_b
+      : conv.participant_a;
+
+    // Blocage dans un sens ou dans l'autre : le message n'est pas acheminé
+    const { rows: blockRows } = await pool.query(
+      `SELECT 1 FROM blocks
+       WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)
+       LIMIT 1`,
+      [senderId, recipientId]
+    );
+    if (blockRows.length) {
+      return res.status(403).json({ error: 'Message impossible à envoyer' });
+    }
 
     // Store ciphertext only — server is blind to content
     const expiresAt = (expiresIn != null)
@@ -47,10 +61,6 @@ exports.sendMessage = async (req, res) => {
     );
 
     const message = msgRows[0];
-
-    const recipientId = conv.participant_a === senderId
-      ? conv.participant_b
-      : conv.participant_a;
 
     // Real-time delivery via WebSocket
     const io = getIO();

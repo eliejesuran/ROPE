@@ -367,11 +367,13 @@ describe('GET /api/keys/x3dh-init/:conversationId', () => {
     expect(bobRes.body.ikPub).toBe('aWtQdWI=');
     expect(bobRes.body.opkId).toBe(1);
 
-    // Alice (initiator) gets 404 — she already has her SK
+    // Alice (initiator) also gets the record: she must be able to verify that
+    // her init still exists on the server (initiatorId === her id)
     const aliceRes = await request(app)
       .get(`/api/keys/x3dh-init/${convId}`)
       .set('Authorization', `Bearer ${aliceToken}`);
-    expect(aliceRes.status).toBe(404);
+    expect(aliceRes.status).toBe(200);
+    expect(aliceRes.body.initiatorId).toBe(alice.id);
   });
 
   it('returns 404 if no X3DH init exists yet', async () => {

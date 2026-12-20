@@ -10,6 +10,7 @@ const contactRoutes = require('./routes/contacts');
 const accountRoutes = require('./routes/account');
 const keysRoutes = require('./routes/keys');
 const pushRoutes = require('./routes/push');
+const moderationRoutes = require('./routes/moderation');
 
 function createApp() {
   const app = express();
@@ -43,6 +44,7 @@ function createApp() {
   app.use('/api/account', accountRoutes);
   app.use('/api/keys', keysRoutes);
   app.use('/api/push', pushRoutes);
+  app.use('/api/moderation', moderationRoutes);
 
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 

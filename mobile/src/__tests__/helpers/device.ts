@@ -11,6 +11,7 @@ import type * as AesModule          from '../../services/aes';
 import type * as CryptoModule       from '../../services/crypto';
 import type * as MessageStoreModule from '../../services/messageStore';
 import type * as SecureFilesModule  from '../../services/secureFiles';
+import type * as SessionModule      from '../../services/session';
 import type * as SecureStoreMock    from '../__mocks__/expo-secure-store';
 import type * as FileSystemMock     from '../__mocks__/expo-file-system-legacy';
 
@@ -20,6 +21,7 @@ export interface Device {
   crypto:       typeof CryptoModule;
   messageStore: typeof MessageStoreModule;
   secureFiles:  typeof SecureFilesModule;
+  session:      typeof SessionModule;
   store:        typeof SecureStoreMock;   // trousseau de CET appareil
   fs:           typeof FileSystemMock;    // disque de CET appareil
 }
@@ -33,6 +35,7 @@ export function createDevice(name: string): Device {
       crypto:       require('../../services/crypto'),
       messageStore: require('../../services/messageStore'),
       secureFiles:  require('../../services/secureFiles'),
+      session:      require('../../services/session'),
       store:        require('../__mocks__/expo-secure-store'),
       fs:           require('../__mocks__/expo-file-system-legacy'),
     };
@@ -148,11 +151,16 @@ export class FakeKeyServer {
     this.inits.set(convId, init);
   }
 
-  /** GET /api/keys/x3dh-init/:convId — 404 pour l'initiateur lui-même */
+  /** GET /api/keys/x3dh-init/:convId — 404 pour l'initiateur lui-même (ancien comportement) */
   getInit(convId: string, requesterId: string): X3DHInit {
     const init = this.inits.get(convId);
     if (!init || init.initiatorId === requesterId) throw new Error('No X3DH init found');
     return init;
+  }
+
+  /** GET /api/keys/x3dh-init/:convId — comportement actuel : l'init est renvoyée à tous les participants */
+  peekInit(convId: string): X3DHInit | null {
+    return this.inits.get(convId) ?? null;
   }
 
   /** DELETE /api/keys/x3dh-init/:convId */
@@ -163,6 +171,30 @@ export class FakeKeyServer {
   hasInit(convId: string): boolean {
     return this.inits.has(convId);
   }
+}
+
+/**
+ * Adaptateur « API clés » tel qu'utilisé par l'app (services/session.ts).
+ * Les erreurs reprennent les messages renvoyés par le backend.
+ */
+export function keysApiFor(server: FakeKeyServer, selfId: string) {
+  return {
+    async getX3DHInit(convId: string): Promise<X3DHInit | null> {
+      return server.peekInit(convId);
+    },
+    async getBundle(userId: string): Promise<KeyBundle> {
+      return server.getBundle(userId);
+    },
+    async postX3DHInit(
+      convId: string,
+      data: { ikPub: string; ekPub: string; opkId: number | null; spkId: number | null },
+    ): Promise<void> {
+      server.postInit(convId, { initiatorId: selfId, ...data });
+    },
+    async deleteX3DHInit(convId: string): Promise<void> {
+      server.deleteInit(convId);
+    },
+  };
 }
 
 /**

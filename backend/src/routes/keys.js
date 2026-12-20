@@ -194,12 +194,10 @@ router.get('/x3dh-init/:conversationId', async (req, res) => {
     );
     if (rows.length === 0) return res.status(404).json({ error: 'No X3DH init found' });
 
+    // Le serveur est la référence : l'initiateur doit pouvoir vérifier que son
+    // init existe toujours (et qu'il est bien le sien). Les éléments renvoyés
+    // sont publics (IK, EK, identifiants d'OPK/SPK) — aucun secret.
     const session = rows[0];
-    // Initiator already has their SK — only the responder should receive this
-    if (session.initiator_id === req.userId) {
-      return res.status(404).json({ error: 'No X3DH init found' });
-    }
-
     res.json({
       initiatorId: session.initiator_id,
       ikPub: session.ik_pub,

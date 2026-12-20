@@ -132,10 +132,8 @@ describe('🟠 entrées malformées : 500 au lieu de 400', () => {
 // ────────────────────────────────────────────────────────────────────────────
 describe('🟠 suppression de compte : données résiduelles (RGPD art. 17)', () => {
   /**
-   * DELETE /api/account efface le contenu des messages et anonymise la ligne
-   * `users`, mais ne touche pas à device_tokens, device_keys ni
-   * one_time_prekeys. Les CASCADE ne jouent pas : c'est une suppression
-   * logique, pas un DELETE de la ligne users.
+   * Corrigé : DELETE /api/account purge aussi device_tokens, device_keys,
+   * one_time_prekeys et les sessions X3DH (détail dans accountPurge.test.js).
    *
    * Le jeton de push est le plus gênant : identifiant rattaché à un appareil
    * physique, conservé après l'exercice du droit à l'effacement — et l'appareil
@@ -162,15 +160,15 @@ describe('🟠 suppression de compte : données résiduelles (RGPD art. 17)', ()
   const compte = async (table) =>
     parseInt((await pool.query(`SELECT COUNT(*) FROM ${table} WHERE user_id = $1`, [userId])).rows[0].count);
 
-  test.failing('le jeton de push est supprimé', async () => {
+  test('le jeton de push est supprimé', async () => {
     expect(await compte('device_tokens')).toBe(0);
   });
 
-  test.failing('les clés d\'appareil sont supprimées', async () => {
+  test('les clés d\'appareil sont supprimées', async () => {
     expect(await compte('device_keys')).toBe(0);
   });
 
-  test.failing('les prékeys à usage unique sont supprimées', async () => {
+  test('les prékeys à usage unique sont supprimées', async () => {
     expect(await compte('one_time_prekeys')).toBe(0);
   });
 

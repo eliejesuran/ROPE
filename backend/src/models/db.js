@@ -107,7 +107,31 @@ const SCHEMA = `
     updated_at TIMESTAMPTZ DEFAULT NOW()
   );
 
+  -- Blocages : aucun message n'est acheminé dans un sens ou dans l'autre
+  CREATE TABLE IF NOT EXISTS blocks (
+    blocker_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (blocker_id, blocked_id),
+    CHECK (blocker_id <> blocked_id)
+  );
+
+  -- Signalements : pas de contenu de message (le serveur ne peut pas le lire).
+  -- Traitement manuel par l'équipe. Auteur anonymisé à la suppression du compte.
+  CREATE TABLE IF NOT EXISTS reports (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reporter_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    reported_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('harassment', 'spam', 'illegal', 'other')),
+    details TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    handled_at TIMESTAMPTZ
+  );
+
   -- Indexes
+  CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(blocked_id);
+  CREATE INDEX IF NOT EXISTS idx_reports_reported ON reports(reported_id);
   CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, sent_at DESC);
   CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
   CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at) WHERE expires_at IS NOT NULL;

@@ -21,6 +21,48 @@ router.delete('/', async (req, res) => {
       [userId]
     );
 
+    // Codes OTP liés à l'ancien numéro (le numéro est anonymisé juste après)
+    const { rows: userRows } = await client.query(
+      'SELECT phone_hash FROM users WHERE id = $1 FOR UPDATE',
+      [userId]
+    );
+    if (userRows[0]) {
+      await client.query('DELETE FROM otp_codes WHERE phone_hash = $1', [userRows[0].phone_hash]);
+    }
+
+    // Messages reçus : seul l'utilisateur pouvait les déchiffrer, on les supprime du serveur
+    await client.query(
+      `DELETE FROM messages m
+       USING conversations c
+       WHERE m.conversation_id = c.id
+         AND (c.participant_a = $1 OR c.participant_b = $1)
+         AND m.sender_id IS DISTINCT FROM $1`,
+      [userId]
+    );
+
+    // Données de session X3DH (clés publiques d'initialisation) liées au compte
+    await client.query(
+      `DELETE FROM x3dh_sessions
+       WHERE initiator_id = $1
+          OR conversation_id IN (
+            SELECT id FROM conversations WHERE participant_a = $1 OR participant_b = $1
+          )`,
+      [userId]
+    );
+
+    // Clés publiques et prékeys (les clés privées ne quittent jamais l'appareil)
+    await client.query('DELETE FROM one_time_prekeys WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM device_keys WHERE user_id = $1', [userId]);
+
+    // Jetons de notification push
+    await client.query('DELETE FROM device_tokens WHERE user_id = $1', [userId]);
+
+    // Blocages dans les deux sens
+    await client.query('DELETE FROM blocks WHERE blocker_id = $1 OR blocked_id = $1', [userId]);
+
+    // Signalements déposés par l'utilisateur : auteur anonymisé, le signalement reste pour la modération
+    await client.query('UPDATE reports SET reporter_id = NULL WHERE reporter_id = $1', [userId]);
+
     // Soft-delete user (keeps foreign key integrity, phone hash anonymised)
     await client.query(
       `UPDATE users SET
