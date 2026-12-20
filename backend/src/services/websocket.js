@@ -1,6 +1,7 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const logger = require('./logger');
+const { allowedOrigins } = require('../config/env');
 
 let io;
 const onlineUsers = new Map(); // userId → Set of socketIds
@@ -12,7 +13,9 @@ function isOnline(userId) {
 
 function initWebSocket(server) {
   io = new Server(server, {
-    cors: { origin: '*', methods: ['GET', 'POST'] },
+    // Même liste que l'API REST (ALLOWED_ORIGINS). L'app mobile n'envoie pas
+    // d'Origin : seuls les navigateurs sont concernés.
+    cors: { origin: allowedOrigins(), methods: ['GET', 'POST'] },
     pingTimeout: 60000,
     pingInterval: 25000,
   });

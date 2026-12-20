@@ -2,6 +2,7 @@ require('dotenv').config();
 const http = require('http');
 
 const logger = require('./services/logger');
+const { checkEnv } = require('./config/env');
 const { initDB } = require('./models/db');
 const { initRedis } = require('./services/redis');
 const { initWebSocket } = require('./services/websocket');
@@ -13,6 +14,15 @@ const server = http.createServer(app);
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
 async function start() {
+  // Configuration dangereuse ou incomplète en production → on ne démarre pas.
+  const { errors, warnings } = checkEnv();
+  warnings.forEach((w) => logger.warn(`Configuration : ${w}`));
+  if (errors.length) {
+    errors.forEach((e) => logger.error(`Configuration : ${e}`));
+    logger.error('Démarrage refusé : corrigez la configuration (.env.production)');
+    process.exit(1);
+  }
+
   try {
     await initDB();
     logger.info('PostgreSQL connected');

@@ -1,0 +1,166 @@
+/**
+ * Pure unit tests — no DB, no network.
+ * Vérification de la configuration de production (config/env.js).
+ */
+const {
+  allowedOrigins,
+  trustProxy,
+  databaseSsl,
+  parseReviewAccounts,
+  reviewCodeFor,
+  checkEnv,
+} = require('../config/env');
+
+const SECRET_A = 'a'.repeat(32) + 'b'.repeat(32);
+const SECRET_B = 'c'.repeat(32) + 'd'.repeat(32);
+
+/** Une configuration de production complète et valide. */
+function prodEnv(overrides = {}) {
+  return {
+    NODE_ENV: 'production',
+    JWT_SECRET: SECRET_A,
+    SERVER_PEPPER: SECRET_B,
+    DATABASE_URL: 'postgresql://rope_user:pw@postgres:5432/rope_db',
+    DATABASE_SSL: 'disable',
+    REDIS_URL: 'redis://redis:6379',
+    OTP_BYPASS_ENABLED: 'false',
+    INFOBIP_BASE_URL: 'https://example.api.infobip.com',
+    INFOBIP_API_KEY: 'key',
+    ALLOWED_ORIGINS: 'https://rope.app',
+    TRUST_PROXY: '1',
+    ...overrides,
+  };
+}
+
+describe('checkEnv — production', () => {
+  it('accepte une configuration complète', () => {
+    expect(checkEnv(prodEnv()).errors).toEqual([]);
+  });
+
+  it('refuse le bypass OTP', () => {
+    const { errors } = checkEnv(prodEnv({ OTP_BYPASS_ENABLED: 'true' }));
+    expect(errors.join()).toMatch(/OTP_BYPASS_ENABLED/);
+  });
+
+  it('refuse les secrets de développement du docker-compose', () => {
+    const { errors } = checkEnv(prodEnv({
+      JWT_SECRET: 'dev_jwt_secret_change_in_production_min64chars_xxxxx',
+      SERVER_PEPPER: 'dev_pepper_change_in_production_xxxxx',
+    }));
+    expect(errors.join()).toMatch(/JWT_SECRET/);
+    expect(errors.join()).toMatch(/SERVER_PEPPER/);
+  });
+
+  it('refuse un secret trop court ou absent', () => {
+    expect(checkEnv(prodEnv({ JWT_SECRET: 'f'.repeat(40) })).errors.join()).toMatch(/trop court/);
+    expect(checkEnv(prodEnv({ SERVER_PEPPER: '' })).errors.join()).toMatch(/SERVER_PEPPER manquant/);
+  });
+
+  it('refuse le même secret pour JWT et pepper', () => {
+    const { errors } = checkEnv(prodEnv({ SERVER_PEPPER: SECRET_A }));
+    expect(errors.join()).toMatch(/différents/);
+  });
+
+  it('exige la configuration SMS', () => {
+    const { errors } = checkEnv(prodEnv({ INFOBIP_API_KEY: '', INFOBIP_BASE_URL: 'http://insecure' }));
+    expect(errors.join()).toMatch(/INFOBIP_API_KEY/);
+    expect(errors.join()).toMatch(/INFOBIP_BASE_URL/);
+  });
+
+  it('exige des origines https sans joker', () => {
+    expect(checkEnv(prodEnv({ ALLOWED_ORIGINS: '' })).errors.join()).toMatch(/ALLOWED_ORIGINS manquant/);
+    expect(checkEnv(prodEnv({ ALLOWED_ORIGINS: '*' })).errors.join()).toMatch(/ALLOWED_ORIGINS/);
+    expect(checkEnv(prodEnv({ ALLOWED_ORIGINS: 'http://rope.app' })).errors.join()).toMatch(/ALLOWED_ORIGINS/);
+  });
+
+  it('exige TRUST_PROXY', () => {
+    expect(checkEnv(prodEnv({ TRUST_PROXY: '' })).errors.join()).toMatch(/TRUST_PROXY/);
+  });
+
+  it('exige base de données et Redis', () => {
+    const { errors } = checkEnv(prodEnv({ DATABASE_URL: '', REDIS_URL: '' }));
+    expect(errors.join()).toMatch(/DATABASE_URL/);
+    expect(errors.join()).toMatch(/REDIS_URL/);
+  });
+
+  it('refuse un code de revue trop simple, sans écrire le numéro en entier', () => {
+    const { errors } = checkEnv(prodEnv({ REVIEW_ACCOUNTS: '+32470000001:123456' }));
+    expect(errors.join()).toMatch(/trop simple/);
+    expect(errors.join()).not.toContain('+32470000001');
+  });
+
+  it('avertit quand des comptes de revue sont actifs ou que le SSL est désactivé', () => {
+    const { errors, warnings } = checkEnv(prodEnv({ REVIEW_ACCOUNTS: '+32470000001:482915' }));
+    expect(errors).toEqual([]);
+    expect(warnings.join()).toMatch(/revue/);
+    expect(warnings.join()).toMatch(/SSL/);
+  });
+});
+
+describe('checkEnv — hors production', () => {
+  it('ne bloque pas le développement (bypass, secrets de dev)', () => {
+    const { errors } = checkEnv({
+      NODE_ENV: 'development',
+      OTP_BYPASS_ENABLED: 'true',
+      JWT_SECRET: 'dev_jwt_secret',
+    });
+    expect(errors).toEqual([]);
+  });
+
+  it('signale quand même un REVIEW_ACCOUNTS mal formé', () => {
+    const { errors } = checkEnv({ NODE_ENV: 'development', REVIEW_ACCOUNTS: '0470000001:482915' });
+    expect(errors.join()).toMatch(/E\.164/);
+  });
+});
+
+describe('parseReviewAccounts / reviewCodeFor', () => {
+  it('lit plusieurs comptes', () => {
+    const accounts = parseReviewAccounts(' +32470000001:482915 , +33612345678:739104 ');
+    expect(accounts.get('+32470000001')).toBe('482915');
+    expect(accounts.get('+33612345678')).toBe('739104');
+  });
+
+  it('vide ou absent : aucun compte', () => {
+    expect(parseReviewAccounts('').size).toBe(0);
+    expect(parseReviewAccounts(undefined).size).toBe(0);
+  });
+
+  it('rejette les entrées mal formées', () => {
+    expect(() => parseReviewAccounts('+32470000001')).toThrow(/format/);
+    expect(() => parseReviewAccounts('+32470000001:12345')).toThrow(/6 chiffres/);
+    expect(() => parseReviewAccounts('+32470000001:48291a')).toThrow(/6 chiffres/);
+    expect(() => parseReviewAccounts('+32470000001:482915:x')).toThrow(/format/);
+  });
+
+  it('ne donne le code qu\'aux numéros de la liste', () => {
+    const env = { REVIEW_ACCOUNTS: '+32470000001:482915' };
+    expect(reviewCodeFor('+32470000001', env)).toBe('482915');
+    expect(reviewCodeFor('+32470000002', env)).toBeNull();
+    expect(reviewCodeFor('+32470000001', {})).toBeNull();
+  });
+
+  it('configuration invalide : aucun compte de revue plutôt qu\'une erreur', () => {
+    expect(reviewCodeFor('+32470000001', { REVIEW_ACCOUNTS: 'n\'importe quoi' })).toBeNull();
+  });
+});
+
+describe('allowedOrigins / trustProxy / databaseSsl', () => {
+  it('origines : * par défaut, sinon liste nettoyée', () => {
+    expect(allowedOrigins({})).toBe('*');
+    expect(allowedOrigins({ ALLOWED_ORIGINS: 'https://rope.app, https://www.rope.app' }))
+      .toEqual(['https://rope.app', 'https://www.rope.app']);
+  });
+
+  it('proxy : nombre de sauts, valeur Express, ou rien', () => {
+    expect(trustProxy({ TRUST_PROXY: '1' })).toBe(1);
+    expect(trustProxy({ TRUST_PROXY: 'loopback' })).toBe('loopback');
+    expect(trustProxy({})).toBeUndefined();
+  });
+
+  it('SSL : vérifié par défaut en production, désactivable, absent en dev', () => {
+    expect(databaseSsl({ NODE_ENV: 'production' })).toEqual({ rejectUnauthorized: true });
+    expect(databaseSsl({ NODE_ENV: 'production', DATABASE_SSL: 'disable' })).toBe(false);
+    expect(databaseSsl({ NODE_ENV: 'development', DATABASE_SSL: 'require' })).toEqual({ rejectUnauthorized: true });
+    expect(databaseSsl({ NODE_ENV: 'development' })).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const logger = require('./services/logger');
+const { allowedOrigins, trustProxy } = require('./config/env');
 
 const authRoutes = require('./routes/auth');
 const messageRoutes = require('./routes/messages');
@@ -15,9 +16,15 @@ const moderationRoutes = require('./routes/moderation');
 function createApp() {
   const app = express();
 
+  // Derrière Caddy : req.ip doit être l'IP du client, pas celle du proxy,
+  // sinon tous les utilisateurs partagent les mêmes compteurs de rate-limit
+  // (5 demandes d'OTP par 10 min pour toute la base). Voir config/env.js.
+  const proxy = trustProxy();
+  if (proxy !== undefined) app.set('trust proxy', proxy);
+
   app.use(helmet());
   app.use(cors({
-    origin: process.env.ALLOWED_ORIGINS?.split(',') || '*',
+    origin: allowedOrigins(),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   }));

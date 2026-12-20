@@ -1,0 +1,168 @@
+/**
+ * Configuration d'exécution : lecture et vérification des variables d'environnement.
+ *
+ * En production (NODE_ENV=production), checkEnv() liste les réglages dangereux
+ * ou manquants et index.js refuse de démarrer s'il y en a. Le but : qu'un
+ * oubli (bypass OTP actif, secret de dev, SMS non configuré) bloque le
+ * déploiement au lieu de passer en silence.
+ */
+
+const E164 = /^\+[1-9]\d{6,14}$/;
+const MIN_SECRET_LENGTH = 64; // openssl rand -hex 32 → 64 caractères
+const DEV_MARKERS = ['dev_', 'test_', 'change', 'xxxx'];
+const WEAK_CODES = new Set([
+  '000000', '111111', '222222', '333333', '444444', '555555',
+  '666666', '777777', '888888', '999999', '123456', '654321',
+]);
+
+// ── Origines CORS ──────────────────────────────────────────────────────────────
+// L'app mobile n'envoie pas d'en-tête Origin : la liste ne concerne que les
+// navigateurs. Non défini (dev) → toutes les origines.
+function allowedOrigins(env = process.env) {
+  const raw = (env.ALLOWED_ORIGINS || '').trim();
+  if (!raw) return '*';
+  return raw.split(',').map((o) => o.trim()).filter(Boolean);
+}
+
+// ── Proxy de confiance ─────────────────────────────────────────────────────────
+// Derrière Caddy, l'IP du client n'arrive que dans X-Forwarded-For. TRUST_PROXY
+// est le nombre de proxys devant l'app (1 pour Caddy). Non défini : aucun
+// en-tête n'est cru, sinon n'importe qui choisirait son IP et contournerait
+// le rate-limit.
+function trustProxy(env = process.env) {
+  const raw = (env.TRUST_PROXY || '').trim();
+  if (!raw) return undefined;
+  return /^\d+$/.test(raw) ? Number(raw) : raw;
+}
+
+// ── SSL PostgreSQL ─────────────────────────────────────────────────────────────
+// DATABASE_SSL=disable : base sur la même machine, réseau Docker interne.
+// DATABASE_SSL=require : SSL avec vérification du certificat (base managée).
+// Non défini : SSL vérifié en production, pas de SSL ailleurs.
+function databaseSsl(env = process.env) {
+  const mode = (env.DATABASE_SSL || '').trim().toLowerCase();
+  if (mode === 'disable') return false;
+  if (mode === 'require') return { rejectUnauthorized: true };
+  return env.NODE_ENV === 'production' ? { rejectUnauthorized: true } : false;
+}
+
+// ── Comptes de revue (App Store / Google Play) ────────────────────────────────
+// Les relecteurs ne reçoivent pas de SMS. REVIEW_ACCOUNTS donne un code fixe à
+// une liste fermée de numéros, et à eux seuls :
+//   REVIEW_ACCOUNTS=+32470000001:482915,+32470000002:739104
+// Vide ou absent : aucun compte de revue. À vider dès l'approbation.
+function parseReviewAccounts(raw) {
+  const accounts = new Map();
+  const value = (raw || '').trim();
+  if (!value) return accounts;
+
+  for (const entry of value.split(',')) {
+    const [phone, code, ...rest] = entry.trim().split(':');
+    if (rest.length || !phone || !code) {
+      throw new Error(`REVIEW_ACCOUNTS : entrée invalide « ${entry.trim()} » (format +numéro:code)`);
+    }
+    if (!E164.test(phone)) {
+      throw new Error('REVIEW_ACCOUNTS : numéro au format E.164 attendu (ex. +32470000001)');
+    }
+    if (!/^\d{6}$/.test(code)) {
+      throw new Error('REVIEW_ACCOUNTS : le code doit faire exactement 6 chiffres');
+    }
+    accounts.set(phone, code);
+  }
+  return accounts;
+}
+
+/** Code fixe du numéro s'il s'agit d'un compte de revue, sinon null. */
+function reviewCodeFor(phone, env = process.env) {
+  try {
+    return parseReviewAccounts(env.REVIEW_ACCOUNTS).get(phone) ?? null;
+  } catch {
+    return null; // configuration invalide : déjà signalée au démarrage
+  }
+}
+
+// ── Vérification au démarrage ─────────────────────────────────────────────────
+function checkSecret(name, value, errors) {
+  if (!value) {
+    errors.push(`${name} manquant`);
+    return;
+  }
+  if (value.length < MIN_SECRET_LENGTH) {
+    errors.push(`${name} trop court (${value.length} caractères, ${MIN_SECRET_LENGTH} minimum : openssl rand -hex 32)`);
+  }
+  const lower = value.toLowerCase();
+  if (DEV_MARKERS.some((m) => lower.includes(m))) {
+    errors.push(`${name} ressemble à une valeur de développement`);
+  }
+}
+
+/**
+ * Renvoie { errors, warnings }. Les erreurs empêchent le démarrage.
+ * Hors production, seul le format de REVIEW_ACCOUNTS est vérifié.
+ */
+function checkEnv(env = process.env) {
+  const errors = [];
+  const warnings = [];
+
+  let reviewAccounts = new Map();
+  try {
+    reviewAccounts = parseReviewAccounts(env.REVIEW_ACCOUNTS);
+  } catch (err) {
+    errors.push(err.message);
+  }
+
+  if (env.NODE_ENV !== 'production') return { errors, warnings };
+
+  if (env.OTP_BYPASS_ENABLED === 'true') {
+    errors.push('OTP_BYPASS_ENABLED=true : interdit en production (n\'importe qui pourrait se connecter à n\'importe quel numéro)');
+  }
+
+  checkSecret('JWT_SECRET', env.JWT_SECRET, errors);
+  checkSecret('SERVER_PEPPER', env.SERVER_PEPPER, errors);
+  if (env.JWT_SECRET && env.JWT_SECRET === env.SERVER_PEPPER) {
+    errors.push('JWT_SECRET et SERVER_PEPPER doivent être différents');
+  }
+
+  if (!env.DATABASE_URL) errors.push('DATABASE_URL manquant');
+  if (!env.REDIS_URL) errors.push('REDIS_URL manquant');
+
+  if (!env.INFOBIP_API_KEY) errors.push('INFOBIP_API_KEY manquant : aucun SMS ne partirait');
+  if (!/^https:\/\//.test(env.INFOBIP_BASE_URL || '')) {
+    errors.push('INFOBIP_BASE_URL manquant ou pas en https://');
+  }
+
+  const origins = allowedOrigins(env);
+  if (origins === '*') {
+    errors.push('ALLOWED_ORIGINS manquant (ex. https://rope.app)');
+  } else if (origins.some((o) => !/^https:\/\/[^*\s]+$/.test(o))) {
+    errors.push('ALLOWED_ORIGINS : uniquement des origines https://, sans joker');
+  }
+
+  if (trustProxy(env) === undefined) {
+    errors.push('TRUST_PROXY manquant (1 derrière Caddy) : sans lui, tous les clients partagent la même IP et le même rate-limit');
+  }
+
+  for (const [phone, code] of reviewAccounts) {
+    if (WEAK_CODES.has(code)) {
+      errors.push(`REVIEW_ACCOUNTS : code trop simple pour le numéro se terminant par ${phone.slice(-4)}`);
+    }
+  }
+  if (reviewAccounts.size > 0) {
+    warnings.push(`${reviewAccounts.size} compte(s) de revue actif(s) : vider REVIEW_ACCOUNTS après l'approbation des stores`);
+  }
+
+  if (databaseSsl(env) === false) {
+    warnings.push('SSL PostgreSQL désactivé : acceptable seulement si la base tourne sur la même machine (réseau Docker interne)');
+  }
+
+  return { errors, warnings };
+}
+
+module.exports = {
+  allowedOrigins,
+  trustProxy,
+  databaseSsl,
+  parseReviewAccounts,
+  reviewCodeFor,
+  checkEnv,
+};

@@ -1,9 +1,12 @@
 const { Pool } = require('pg');
 const logger = require('../services/logger');
+const { databaseSsl } = require('../config/env');
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: true } : false,
+  // DATABASE_SSL=disable pour une base sur la même machine (réseau Docker
+  // interne), sinon SSL vérifié en production. Voir config/env.js.
+  ssl: databaseSsl(),
   max: 20,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 2000,
