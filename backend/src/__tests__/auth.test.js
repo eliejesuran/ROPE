@@ -182,3 +182,77 @@ describe('POST /api/auth/refresh', () => {
     expect(res.status).toBe(401);
   });
 });
+
+// ── Isolation par numéro (régression CRIT-1) ─────────────────────────────────
+
+describe('POST /api/auth/verify-otp — isolation par numéro', () => {
+  /**
+   * La recherche du code ne doit porter QUE sur les OTP du numéro présenté.
+   * Elle lisait auparavant les 10 OTP les plus récents de toute la base : dix
+   * demandes d'autres numéros pendant les 5 minutes de validité suffisaient à
+   * faire échouer un code valide — l'appli devenait inutilisable en charge.
+   */
+  it('un code reste valable après 10 demandes d\'autres numéros', async () => {
+    const victime = '+32471111111';
+    await request(app).post('/api/auth/request-otp').send({ phone: victime });
+
+    for (let i = 0; i < 10; i++) {
+      await request(app).post('/api/auth/request-otp').send({ phone: `+3348000000${i}` });
+    }
+
+    const res = await request(app)
+      .post('/api/auth/verify-otp')
+      .send({ phone: victime, code: '123456', publicKey: TEST_PUBLIC_KEY });
+
+    expect(res.status).toBe(200);
+    expect(res.body.token).toBeDefined();
+  });
+
+  it('tient la charge avec 40 demandes concurrentes d\'autres numéros', async () => {
+    const victime = '+32472222222';
+    await request(app).post('/api/auth/request-otp').send({ phone: victime });
+
+    await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        request(app).post('/api/auth/request-otp').send({ phone: `+334810${String(i).padStart(5, '0')}` })),
+    );
+
+    const res = await request(app)
+      .post('/api/auth/verify-otp')
+      .send({ phone: victime, code: '123456', publicKey: TEST_PUBLIC_KEY });
+
+    expect(res.status).toBe(200);
+  });
+
+  it('le code d\'un numéro ne déverrouille pas un autre numéro', async () => {
+    await request(app).post('/api/auth/request-otp').send({ phone: '+32473333333' });
+
+    // Aucun code demandé pour ce numéro-ci
+    const res = await request(app)
+      .post('/api/auth/verify-otp')
+      .send({ phone: '+32474444444', code: '123456', publicKey: TEST_PUBLIC_KEY });
+
+    expect(res.status).toBe(401);
+  });
+
+  it('les tentatives ratées ne comptent que sur le code du bon numéro', async () => {
+    const autre = '+32475555555';
+    const moi   = '+32476666666';
+    await request(app).post('/api/auth/request-otp').send({ phone: autre });
+    await request(app).post('/api/auth/request-otp').send({ phone: moi });
+
+    // 5 échecs sur l'autre numéro : c'est LUI qui doit être verrouillé
+    for (let i = 0; i < 5; i++) {
+      await request(app).post('/api/auth/verify-otp')
+        .send({ phone: autre, code: '000000', publicKey: TEST_PUBLIC_KEY });
+    }
+
+    const bloque = await request(app).post('/api/auth/verify-otp')
+      .send({ phone: autre, code: '123456', publicKey: TEST_PUBLIC_KEY });
+    expect(bloque.status).toBe(429);
+
+    const moiOk = await request(app).post('/api/auth/verify-otp')
+      .send({ phone: moi, code: '123456', publicKey: TEST_PUBLIC_KEY });
+    expect(moiOk.status).toBe(200);
+  });
+});

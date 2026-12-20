@@ -97,37 +97,37 @@ exports.verifyOtp = async (req, res) => {
     }
 
     const normalisedPhone = normalisePhone(phone);
+    // Deterministic hash: the same phone always maps to the same record
+    const phoneHash = deterministicPhoneHash(normalisedPhone, process.env.SERVER_PEPPER);
 
-    // Find valid, unused OTP for this phone
-    // We must check all recent OTPs (bcrypt hash comparison)
+    // Only THIS phone's codes. Sans le filtre, la requête ramenait les 10 OTP
+    // les plus récents de toute la base : dix demandes d'autres numéros
+    // pendant les 5 minutes de validité suffisaient à faire échouer un code
+    // parfaitement valide.
+    // La boucle reste nécessaire : bcrypt ne permet pas de comparer en SQL,
+    // et plusieurs codes peuvent coexister si l'utilisateur en redemande un.
     const { rows: otpRows } = await pool.query(
-      `SELECT id, phone_hash, code_hash, attempts
+      `SELECT id, code_hash, attempts
        FROM otp_codes
-       WHERE expires_at > NOW() AND used = FALSE
+       WHERE phone_hash = $1 AND expires_at > NOW() AND used = FALSE
        ORDER BY created_at DESC
-       LIMIT 10`
+       LIMIT 10`,
+      [phoneHash]
     );
 
     let validOtp = null;
     for (const row of otpRows) {
-      const expectedHash = deterministicPhoneHash(normalisedPhone, process.env.SERVER_PEPPER);
-      const phoneMatch = (expectedHash === row.phone_hash);
-      if (phoneMatch) {
-        if (row.attempts >= 5) {
-          return res.status(429).json({ error: 'Too many attempts. Request a new code.' });
-        }
-        const codeMatch = await bcrypt.compare(code, row.code_hash);
-        if (codeMatch) {
-          validOtp = row;
-          break;
-        } else {
-          // Increment attempts
-          await pool.query(
-            'UPDATE otp_codes SET attempts = attempts + 1 WHERE id = $1',
-            [row.id]
-          );
-        }
+      if (row.attempts >= 5) {
+        return res.status(429).json({ error: 'Too many attempts. Request a new code.' });
       }
+      if (await bcrypt.compare(code, row.code_hash)) {
+        validOtp = row;
+        break;
+      }
+      await pool.query(
+        'UPDATE otp_codes SET attempts = attempts + 1 WHERE id = $1',
+        [row.id]
+      );
     }
 
     if (!validOtp) {
@@ -138,8 +138,6 @@ exports.verifyOtp = async (req, res) => {
     await pool.query('UPDATE otp_codes SET used = TRUE WHERE id = $1', [validOtp.id]);
 
     const phoneLast4 = normalisedPhone.slice(-4);
-    // Use deterministic hash so the same phone always maps to the same record
-    const phoneHash = deterministicPhoneHash(normalisedPhone, process.env.SERVER_PEPPER);
 
     // Upsert user
     const { rows: userRows } = await pool.query(
