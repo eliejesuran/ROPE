@@ -6,6 +6,7 @@ const { pool } = require('../models/db');
 const { getRedis } = require('../services/redis');
 const smsService = require('../services/sms');
 const logger = require('../services/logger');
+const { reviewCodeFor } = require('../config/env');
 
 // Normalise phone to E.164 format (basic validation)
 function normalisePhone(phone) {
@@ -22,8 +23,9 @@ function deterministicPhoneHash(phone, pepper) {
   return crypto.createHmac('sha256', pepper).update(phone).digest('hex');
 }
 
+// Générateur cryptographique : Math.random n'est pas fait pour des secrets.
 function generateOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 function signToken(userId) {
@@ -56,10 +58,11 @@ exports.requestOtp = async (req, res) => {
       logger.warn('Redis rate-limit unavailable', { error: err.message });
     }
 
-    // Generate OTP (bypass in dev mode)
-    const otp = process.env.OTP_BYPASS_ENABLED === 'true'
-      ? process.env.OTP_BYPASS_CODE
-      : generateOtp();
+    // Comptes de revue des stores : code fixe, pour ces numéros seulement
+    // (REVIEW_ACCOUNTS, voir config/env.js). Sinon : bypass en dev, ou code aléatoire.
+    const reviewCode = reviewCodeFor(normalisedPhone);
+    const bypass = process.env.OTP_BYPASS_ENABLED === 'true';
+    const otp = reviewCode ?? (bypass ? process.env.OTP_BYPASS_CODE : generateOtp());
 
     const codeHash = await bcrypt.hash(otp, 10);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
@@ -70,16 +73,21 @@ exports.requestOtp = async (req, res) => {
       [phoneHash, codeHash, expiresAt]
     );
 
-    // Send SMS (noop in dev bypass mode)
-    await smsService.sendOtp(normalisedPhone, otp);
+    // Send SMS (noop in dev bypass mode). Pas de SMS pour un compte de revue :
+    // le relecteur connaît déjà le code.
+    if (!reviewCode) await smsService.sendOtp(normalisedPhone, otp);
 
-    logger.info('OTP requested', { phoneLast4: normalisedPhone.slice(-4) });
+    logger.info('OTP requested', {
+      phoneLast4: normalisedPhone.slice(-4),
+      ...(reviewCode && { reviewAccount: true }),
+    });
 
     res.json({
       success: true,
       expiresIn: 300,
       // In dev mode, return the code directly so you don't need SMS
-      ...(process.env.OTP_BYPASS_ENABLED === 'true' && { devCode: otp }),
+      // (jamais pour un compte de revue : son code ne doit pas fuiter)
+      ...(bypass && !reviewCode && { devCode: otp }),
     });
   } catch (err) {
     logger.error('requestOtp error', { error: err.message });

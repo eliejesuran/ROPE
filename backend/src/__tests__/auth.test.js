@@ -256,3 +256,79 @@ describe('POST /api/auth/verify-otp — isolation par numéro', () => {
     expect(moiOk.status).toBe(200);
   });
 });
+
+// ── Production : codes aléatoires et comptes de revue des stores ─────────────
+
+describe('request-otp sans bypass (production) et comptes de revue', () => {
+  const smsService = require('../services/sms');
+  const REVIEW_PHONE = '+32470000099';
+  const REVIEW_CODE = '482915';
+  let sendOtp;
+  let savedEnv;
+
+  beforeEach(() => {
+    savedEnv = {
+      OTP_BYPASS_ENABLED: process.env.OTP_BYPASS_ENABLED,
+      REVIEW_ACCOUNTS: process.env.REVIEW_ACCOUNTS,
+    };
+    process.env.OTP_BYPASS_ENABLED = 'false';
+    process.env.REVIEW_ACCOUNTS = `${REVIEW_PHONE}:${REVIEW_CODE}`;
+    sendOtp = jest.spyOn(smsService, 'sendOtp').mockResolvedValue({ success: true });
+  });
+
+  afterEach(() => {
+    sendOtp.mockRestore();
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it('numéro normal : SMS envoyé avec un code à 6 chiffres, jamais renvoyé par l\'API', async () => {
+    const res = await request(app).post('/api/auth/request-otp').send({ phone: '+32471234567' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.devCode).toBeUndefined();
+    expect(sendOtp).toHaveBeenCalledTimes(1);
+    const [to, code] = sendOtp.mock.calls[0];
+    expect(to).toBe('+32471234567');
+    expect(code).toMatch(/^\d{6}$/);
+    expect(code).not.toBe('123456');
+
+    const ok = await request(app).post('/api/auth/verify-otp')
+      .send({ phone: '+32471234567', code, publicKey: TEST_PUBLIC_KEY });
+    expect(ok.status).toBe(200);
+  });
+
+  it('compte de revue : pas de SMS, pas de devCode, le code fixe connecte', async () => {
+    const res = await request(app).post('/api/auth/request-otp').send({ phone: '+32 470 00 00 99' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.devCode).toBeUndefined();
+    expect(sendOtp).not.toHaveBeenCalled();
+
+    const ok = await request(app).post('/api/auth/verify-otp')
+      .send({ phone: REVIEW_PHONE, code: REVIEW_CODE, publicKey: TEST_PUBLIC_KEY });
+    expect(ok.status).toBe(200);
+    expect(ok.body.token).toBeDefined();
+  });
+
+  it('le code de revue ne connecte aucun autre numéro', async () => {
+    const autre = '+32471111111';
+    await request(app).post('/api/auth/request-otp').send({ phone: autre });
+
+    const res = await request(app).post('/api/auth/verify-otp')
+      .send({ phone: autre, code: REVIEW_CODE, publicKey: TEST_PUBLIC_KEY });
+    expect(res.status).toBe(401);
+  });
+
+  it('REVIEW_ACCOUNTS vidé : le numéro de revue redevient un numéro normal', async () => {
+    process.env.REVIEW_ACCOUNTS = '';
+    await request(app).post('/api/auth/request-otp').send({ phone: REVIEW_PHONE });
+    expect(sendOtp).toHaveBeenCalledTimes(1);
+
+    const res = await request(app).post('/api/auth/verify-otp')
+      .send({ phone: REVIEW_PHONE, code: REVIEW_CODE, publicKey: TEST_PUBLIC_KEY });
+    expect(res.status).toBe(401);
+  });
+});

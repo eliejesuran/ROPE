@@ -4,14 +4,17 @@ const logger = require('./logger');
  * SMS Service
  *
  * Sprint 1: OTP_BYPASS_ENABLED=true → code returned in API response, no SMS sent
- * Sprint 2: Switch to Infobip (EU-based, GDPR compliant, Zagreb, Croatia)
- *           https://www.infobip.com/
+ * Sprint 2: Infobip (https://www.infobip.com/)
  *
- * Why Infobip over Twilio?
- * - Headquartered in EU (Croatia)
- * - GDPR compliant by design
- * - Data processed and stored in EU
- * - No US data transfers
+ * Infobip est née en Croatie, mais son entité principale est au Royaume-Uni.
+ * Le lieu de traitement des numéros n'est donc pas garanti dans l'UE par
+ * défaut : il doit être fixé par le contrat de sous-traitance (DPA) avant la
+ * mise en ligne, sinon prendre un fournisseur SMS européen.
+ * Voir dossier-soumission/01-checklist-soumission.md (« Fournisseur SMS »).
+ *
+ * Production : OTP_BYPASS_ENABLED=false (le démarrage est refusé sinon,
+ * voir config/env.js). Les comptes de revue des stores ne passent pas par
+ * ce service (REVIEW_ACCOUNTS).
  */
 
 async function sendOtp(phoneNumber, otp) {
