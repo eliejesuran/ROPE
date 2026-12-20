@@ -23,9 +23,13 @@ function createApp() {
   }));
 
   if (process.env.NODE_ENV !== 'test') {
+    // Plafond global par IP. 100 requêtes / 15 min étaient épuisées en un peu
+    // plus d'une conversation ouverte (le polling de secours ne doit pas
+    // bloquer l'app entière, envoi compris). Les limites sensibles (OTP,
+    // vérification) restent définies dans routes/auth.js et Redis.
     app.use(rateLimit({
       windowMs: 15 * 60 * 1000,
-      max: 100,
+      max: 1000,
       standardHeaders: true,
       legacyHeaders: false,
       message: { error: 'Too many requests, please try again later.' },
