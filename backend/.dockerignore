@@ -1,0 +1,10 @@
+# Les dépendances sont installées dans l'image (npm ci / npm install),
+# jamais copiées depuis la machine hôte (binaires macOS).
+node_modules
+npm-debug.log*
+coverage
+
+# Secrets : ils arrivent par variables d'environnement, jamais dans l'image.
+.env
+.env.*
+!.env.example

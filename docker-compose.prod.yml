@@ -1,0 +1,103 @@
+# ROPE — production (VPS Hetzner, Helsinki).
+#
+# Lancement, sur le serveur, depuis la racine du dépôt :
+#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+#
+# Seul Caddy est exposé (80/443). PostgreSQL et Redis restent sur le réseau
+# Docker interne : aucun port publié. Les secrets viennent de .env.production
+# (modèle : .env.production.example), jamais de ce fichier.
+#
+# Le backend refuse de démarrer si la configuration est dangereuse ou
+# incomplète (bypass OTP, secret de dev, SMS non configuré...) : voir
+# backend/src/config/env.js et `docker compose ... logs backend`.
+
+name: rope
+
+# Journaux : pilote journald, rétention 30 jours réglée sur la machine
+# (deploy/cloud-init.yml), comme l'annonce la politique de confidentialité.
+x-logging: &logging
+  driver: ${LOG_DRIVER:-journald}
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rope_db
+      POSTGRES_USER: rope_user
+      # Lu seulement à la création du volume : pour le changer ensuite,
+      # ALTER USER dans la base, puis mettre à jour .env.production.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env.production}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rope_user -d rope_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Sert uniquement au rate-limit des OTP : rien à persister sur disque.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      TRUST_PROXY: 1                  # un proxy devant l'app : Caddy
+      DATABASE_URL: postgresql://rope_user:${POSTGRES_PASSWORD}@postgres:5432/rope_db
+      DATABASE_SSL: disable           # même machine, réseau Docker interne
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant dans .env.production}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30d}
+      SERVER_PEPPER: ${SERVER_PEPPER:?SERVER_PEPPER manquant dans .env.production}
+      OTP_BYPASS_ENABLED: "false"
+      INFOBIP_BASE_URL: ${INFOBIP_BASE_URL:?INFOBIP_BASE_URL manquant dans .env.production}
+      INFOBIP_API_KEY: ${INFOBIP_API_KEY:?INFOBIP_API_KEY manquant dans .env.production}
+      ALLOWED_ORIGINS: https://${SITE_DOMAIN:?SITE_DOMAIN manquant dans .env.production}
+      REVIEW_ACCOUNTS: ${REVIEW_ACCOUNTS:-}
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"               # HTTP/3
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?API_DOMAIN manquant dans .env.production}
+      SITE_DOMAIN: ${SITE_DOMAIN:?SITE_DOMAIN manquant dans .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL manquant dans .env.production}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Site vitrine et pages légales (URL exigées par Apple et Google)
+      - ${SITE_DIR:-./dossier-soumission/site}:/srv/site:ro
+      - caddy_data:/data              # certificats Let's Encrypt : à conserver
+      - caddy_config:/config
+    logging: *logging
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

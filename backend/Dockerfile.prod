@@ -1,0 +1,24 @@
+# Image de production, utilisée par docker-compose.prod.yml.
+# Le Dockerfile voisin reste celui du développement (nodemon, hot-reload).
+FROM node:24-alpine
+
+ENV NODE_ENV=production
+WORKDIR /app
+
+# Dépendances de production uniquement, versions exactes du lockfile
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+COPY src ./src
+# Le code appartient à root, en lecture seule pour l'utilisateur node (droits
+# normalisés : COPY reprend ceux de la machine hôte, parfois 600)
+RUN rm -rf src/__tests__ && chmod -R a+rX,go-w /app
+
+# Jamais root dans le conteneur
+USER node
+
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/health > /dev/null || exit 1
+
+CMD ["node", "src/index.js"]

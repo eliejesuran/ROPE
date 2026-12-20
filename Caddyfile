@@ -1,0 +1,44 @@
+# ROPE — reverse proxy de production (monté par docker-compose.prod.yml).
+# Caddy obtient et renouvelle les certificats HTTPS tout seul (Let's Encrypt),
+# à condition que les enregistrements DNS pointent vers le serveur et que les
+# ports 80 et 443 soient ouverts.
+# Les domaines viennent de .env.production (API_DOMAIN, SITE_DOMAIN).
+# Aucun journal d'accès : les adresses IP des visiteurs ne sont pas conservées.
+
+{
+	email {$ACME_EMAIL}
+}
+
+# ── API + WebSocket (socket.io) ───────────────────────────────────────────────
+{$API_DOMAIN} {
+	reverse_proxy backend:3000
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+}
+
+# ── Site vitrine et pages légales (dossier-soumission/site) ──────────────────
+# Repris de dossier-soumission/site/Caddyfile.exemple.
+{$SITE_DOMAIN}, www.{$SITE_DOMAIN} {
+	@www host www.{$SITE_DOMAIN}
+	redir @www https://{$SITE_DOMAIN}{uri} permanent
+
+	root * /srv/site
+	file_server
+	encode zstd gzip
+
+	# HTTPS forcé, pas d'intégration dans des cadres, aucun script,
+	# aucune ressource tierce.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
+		-Server
+	}
+}
