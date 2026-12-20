@@ -208,7 +208,7 @@ En production, le backend **refuse de démarrer** si la configuration est danger
 - Numéro hashé HMAC-SHA256 + pepper (jamais stocké en clair)
 - `DELETE /api/account` : `phone_hash` → `DELETED_<id>`, ciphertext effacé
 - Logs : UUID seulement, jamais de PII
-- Hébergement cible : Hetzner Finland (UE)
+- Hébergement cible : UpCloud Oy, Helsinki (Finlande, UE), entreprise finlandaise certifiée ISO 27001
 
 ---
 
@@ -335,16 +335,16 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 
 | Tâche | Service EU | Notes |
 |---|---|---|
-| VPS backend | **Hetzner Cloud** (Helsinki ou Nuremberg) | CX22 ou équivalent, Ubuntu 24.04 LTS |
+| VPS backend | **UpCloud** (Helsinki : FI-HEL1 ou FI-HEL2) | 2 vCPU / 4 Go, modèle Ubuntu Server 24.04 LTS. Entreprise finlandaise, ISO 27001 |
 | Base de données | Self-hosted sur le même VPS (choix actuel, `docker-compose.prod.yml`) | Réseau Docker interne, aucun port publié |
-| Redis | Self-hosted sur le VPS (container Docker) | Ou Hetzner Managed Redis si dispo |
+| Redis | Self-hosted sur le VPS (container Docker) | Rate-limit OTP seulement, rien à persister |
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
 | Domaine | **Gandi.net** (FR) ou OVH | Évite Namecheap/GoDaddy (US) |
 | SMS OTP | **Infobip** (déjà intégré) ou un fournisseur européen | Lieu de traitement à fixer par le DPA (entité principale au Royaume-Uni) |
 | Push notifications | **Expo Push Service** (intermédiaire US) | Seul le token opaque transite, pas de contenu |
-| Object storage (futures pièces jointes) | **Hetzner Object Storage** (région EU) | Compatible S3 |
+| Object storage (futures pièces jointes) | **UpCloud Managed Object Storage** (région EU) | Compatible S3 |
 | Monitoring | **Grafana Cloud EU** (région Frankfurt) ou self-hosted | Stack Grafana+Prometheus sur le VPS |
-| Backups | **Hetzner Snapshots** + exports PostgreSQL chiffrés | Chiffrement AES-256 avant upload |
+| Backups | **UpCloud Simple Backup** (disque du serveur) + exports PostgreSQL chiffrés | Chiffrement AES-256 avant upload |
 
 ### Fichiers de production (prêts, testés en local le 20/12/2026)
 
@@ -360,7 +360,7 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 
 ### Mise en ligne, pas à pas
 
-1. **Serveur** — Hetzner Cloud → nouveau serveur : Helsinki, Ubuntu 24.04, CX22 ou équivalent (2 vCPU, 4 Go). Sélectionner sa **clé SSH**, coller `deploy/cloud-init.yml` dans « Cloud config ». Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé).
+1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle **Ubuntu Server 24.04 LTS**, 2 vCPU / 4 Go, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
 2. **DNS** — enregistrements A (et AAAA) `rope.app`, `www.rope.app`, `api.rope.app` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
 3. **Code** — sur le serveur : `git clone` du dépôt (clé de déploiement GitHub en lecture seule si le dépôt est privé : `ssh-keygen -t ed25519`, puis la clé publique dans *Settings → Deploy keys*).
 4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : depuis le Mac, `rsync -av dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/`.
@@ -422,12 +422,12 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 - [ ] Backups PostgreSQL testés (restore drill)
 - [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement)
 - [ ] `REVIEW_ACCOUNTS` vidé après l'approbation des stores
-- [ ] DPA (Data Processing Agreement) signé avec Hetzner et le fournisseur SMS (lieu de traitement Infobip à fixer, voir `sms.js`)
+- [ ] DPA (Data Processing Agreement) : celui d'UpCloud est intégré à ses conditions d'utilisation (contraignant dès leur acceptation, sous-traitants = ses filiales à 100 %, liste en annexe 1). Reste à le relire, et à en signer un avec le fournisseur SMS (lieu de traitement Infobip à fixer, voir `sms.js`)
 
 ### Roadmap Sprint 4+
 
 - Multi-appareils (refonte `device_keys` en `(user_id, device_id)`)
 - Rotation automatique des tokens JWT (refresh token flow)
-- CI/CD GitHub Actions → deploy auto sur Hetzner
+- CI/CD GitHub Actions → deploy auto sur le serveur UpCloud
 - Audit de sécurité externe (pentest)
 - Politique de confidentialité + CGU (obligatoire App Store)
