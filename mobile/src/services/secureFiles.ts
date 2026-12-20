@@ -26,7 +26,14 @@ function withWriteLock(name: string, fn: () => Promise<void>): Promise<void> {
   return run;
 }
 
-async function getFileKey(): Promise<Uint8Array> {
+// La clé est mémoïsée sous forme de promesse EN VOL, pas de valeur résolue :
+// deux écritures concurrentes sur une installation neuve trouveraient toutes
+// deux le trousseau vide et généreraient deux clés différentes. La dernière
+// écrite gagnerait, et le fichier chiffré avec l'autre — l'état du Double
+// Ratchet — deviendrait définitivement illisible.
+let fileKeyPromise: Promise<Uint8Array> | null = null;
+
+async function loadOrCreateFileKey(): Promise<Uint8Array> {
   let keyB64 = await SecureStore.getItemAsync('securefiles_key');
   if (!keyB64) {
     const bytes = await Crypto.getRandomBytesAsync(32);
@@ -34,6 +41,17 @@ async function getFileKey(): Promise<Uint8Array> {
     await SecureStore.setItemAsync('securefiles_key', keyB64);
   }
   return b64ToU8(keyB64);
+}
+
+function getFileKey(): Promise<Uint8Array> {
+  if (!fileKeyPromise) {
+    // En cas d'échec, on oublie la promesse pour que l'appel suivant réessaie
+    fileKeyPromise = loadOrCreateFileKey().catch((err) => {
+      fileKeyPromise = null;
+      throw err;
+    });
+  }
+  return fileKeyPromise;
 }
 
 function pathFor(name: string): string {
@@ -72,4 +90,7 @@ export async function deleteJSON(name: string): Promise<void> {
 export async function wipeSecureFiles(): Promise<void> {
   await FileSystem.deleteAsync(DIR, { idempotent: true }).catch(() => {});
   await SecureStore.deleteItemAsync('securefiles_key');
+  // Sans cet oubli, la clé effacée resterait mémoïsée et les écritures
+  // suivantes chiffreraient sous une clé absente du trousseau
+  fileKeyPromise = null;
 }

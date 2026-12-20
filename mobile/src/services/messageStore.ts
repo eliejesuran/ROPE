@@ -39,7 +39,14 @@ function withFileLock(convId: string, fn: () => Promise<void>): Promise<void> {
   return run;
 }
 
-async function getStoreKey(): Promise<Uint8Array> {
+// Promesse EN VOL mémoïsée (même raison que secureFiles.ts) : à l'ouverture
+// d'une conversation, la boucle loadMessages() et le handler socket écrivent
+// du clair en concurrence. Sur une installation neuve, deux clés générées =
+// un clair définitivement illisible, car sa clé Double Ratchet est déjà
+// consommée et le message ne peut pas être re-déchiffré.
+let storeKeyPromise: Promise<Uint8Array> | null = null;
+
+async function loadOrCreateStoreKey(): Promise<Uint8Array> {
   let keyB64 = await SecureStore.getItemAsync('msgstore_key');
   if (!keyB64) {
     const bytes = await Crypto.getRandomBytesAsync(32);
@@ -47,6 +54,16 @@ async function getStoreKey(): Promise<Uint8Array> {
     await SecureStore.setItemAsync('msgstore_key', keyB64);
   }
   return b64ToU8(keyB64);
+}
+
+function getStoreKey(): Promise<Uint8Array> {
+  if (!storeKeyPromise) {
+    storeKeyPromise = loadOrCreateStoreKey().catch((err) => {
+      storeKeyPromise = null;
+      throw err;
+    });
+  }
+  return storeKeyPromise;
 }
 
 function fileFor(convId: string): string {
@@ -143,4 +160,5 @@ export async function wipeMessageStore(): Promise<void> {
   memCache.clear();
   await FileSystem.deleteAsync(STORE_DIR, { idempotent: true }).catch(() => {});
   await SecureStore.deleteItemAsync('msgstore_key');
+  storeKeyPromise = null;   // sinon la clé effacée resterait mémoïsée
 }

@@ -26,7 +26,7 @@ export async function connectSocket(): Promise<Socket> {
     socket = null;
   }
 
-  socket = io(BASE_URL, {
+  const s = io(BASE_URL, {
     auth: { token },
     transports: ['websocket'],
     reconnection: true,
@@ -34,25 +34,46 @@ export async function connectSocket(): Promise<Socket> {
     reconnectionAttempts: Infinity,
     timeout: 10000,
   });
+  socket = s;
 
-  return new Promise((resolve, reject) => {
-    // once — the handler fires at most once then is removed automatically.
-    // On connect_error we disconnect immediately so socket.io stops retrying
-    // with a token that will never become valid.
-    socket!.once('connect', () => {
-      console.log('[Socket] Connected:', socket!.id);
-      resolve(socket!);
-    });
-
-    socket!.once('connect_error', (err) => {
-      console.error('[Socket] Connection error:', err.message);
-      if (socket) {
-        socket.disconnect();
-        socket = null;
-      }
-      reject(err);
-    });
+  // Handler permanent : 'connect_error' est réémis à CHAQUE tentative de
+  // reconnexion, pas seulement à la première. Seule une erreur
+  // d'authentification justifie de démolir le socket — un jeton refusé ne
+  // redeviendra jamais valide. Détruire le socket sur une erreur réseau
+  // annulerait `reconnectionAttempts: Infinity` et tuerait le temps réel
+  // jusqu'au redémarrage de l'app.
+  s.on('connect_error', (err) => {
+    if (isAuthError(err)) {
+      console.error('[Socket] Authentification refusée :', err.message);
+      s.removeAllListeners();
+      s.disconnect();
+      if (socket === s) socket = null;
+      return;
+    }
+    console.warn('[Socket] Connexion échouée, nouvelle tentative :', err.message);
   });
+
+  // Promesse de la PREMIÈRE tentative uniquement : ses deux handlers se
+  // retirent l'un l'autre, sinon celui qui n'a pas tiré resterait armé.
+  return new Promise((resolve, reject) => {
+    const onConnect = () => {
+      s.off('connect_error', onFirstError);
+      console.log('[Socket] Connecté :', s.id);
+      resolve(s);
+    };
+    const onFirstError = (err: Error) => {
+      s.off('connect', onConnect);
+      reject(err);
+    };
+    s.once('connect', onConnect);
+    s.once('connect_error', onFirstError);
+  });
+}
+
+// authContext distingue ces deux cas : jeton refusé → session effacée,
+// erreur réseau → session conservée, l'app continue sans temps réel.
+function isAuthError(err: Error): boolean {
+  return err.message === 'Invalid token' || err.message === 'Authentication required';
 }
 
 export function getSocket(): Socket | null {

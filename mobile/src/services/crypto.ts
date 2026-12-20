@@ -584,18 +584,48 @@ async function drDecryptUnlocked(
 
 // SecureStore cannot enumerate keys, so we track every conversation that has
 // crypto state in a registry — required to wipe everything on account deletion.
+//
+// Le registre vit dans un fichier chiffré, pas dans SecureStore : un
+// identifiant pèse ~39 octets sérialisé, donc la limite de 2048 octets tombe
+// vers la 52e conversation. Au-delà, l'écriture échoue (Android lève), la
+// conversation n'est jamais enregistrée — et wipeAllCryptoState() ne
+// l'effacerait pas à la suppression de compte. Même motif que l'état DR.
+const REGISTRY = 'conv_registry';
+
+// Le registre se lit-modifie-écrit : deux enregistrements simultanés se
+// perdraient mutuellement sans sérialisation.
+let registryChain: Promise<unknown> = Promise.resolve();
+
+function withRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = registryChain.then(fn);
+  registryChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+async function readRegistry(): Promise<string[]> {
+  const fromFile = await getJSON<string[]>(REGISTRY);
+  if (fromFile) return fromFile;
+
+  // Migration : le registre vivait dans SecureStore
+  const legacy = await SecureStore.getItemAsync(REGISTRY);
+  if (!legacy) return [];
+  const ids = JSON.parse(legacy) as string[];
+  await setJSON(REGISTRY, ids);
+  await SecureStore.deleteItemAsync(REGISTRY);
+  return ids;
+}
+
 async function registerConversation(conversationId: string): Promise<void> {
-  const raw = await SecureStore.getItemAsync('conv_registry');
-  const ids: string[] = raw ? JSON.parse(raw) : [];
-  if (!ids.includes(conversationId)) {
+  await withRegistryLock(async () => {
+    const ids = await readRegistry();
+    if (ids.includes(conversationId)) return;
     ids.push(conversationId);
-    await SecureStore.setItemAsync('conv_registry', JSON.stringify(ids));
-  }
+    await setJSON(REGISTRY, ids);
+  });
 }
 
 export async function getRegisteredConversations(): Promise<string[]> {
-  const raw = await SecureStore.getItemAsync('conv_registry');
-  return raw ? JSON.parse(raw) : [];
+  return withRegistryLock(readRegistry);
 }
 
 export async function storeConversationKey(conversationId: string, key: string): Promise<void> {
@@ -661,6 +691,7 @@ export async function wipeAllCryptoState(): Promise<void> {
   const flatKeys = [
     'ik_priv', 'ik_pub', 'ik_signing_priv', 'ik_signing_pub',
     'spk_priv', 'spk_pub', 'spk_sig', 'spk_id',
+    // 'conv_registry' : copie SecureStore d'avant la migration vers un fichier
     'opk_next_id', 'opks_uploaded', 'conv_registry', 'state_owner_phone',
   ];
   for (const k of flatKeys) await SecureStore.deleteItemAsync(k);
