@@ -30,6 +30,12 @@
     "plugins": [
       "expo-secure-store",
       "expo-notifications"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ed8fbbd0-e7d5-499c-8830-8f2d22bbb686"
+      }
+    },
+    "owner": "exjesu"
   }
 }
