@@ -97,6 +97,10 @@ routes/
                               GET /api/keys/identity/:userId (sans consommer d'OPK)
                               POST|GET|DELETE /api/keys/x3dh-init, GET /api/keys/status
   push.js                   — POST /api/push/register, DELETE /api/push/unregister
+config/
+  env.js                    — lecture/vérification des variables : checkEnv() (démarrage refusé en
+                              prod si config dangereuse), ALLOWED_ORIGINS, TRUST_PROXY, DATABASE_SSL,
+                              REVIEW_ACCOUNTS (comptes de revue des stores)
 middleware/
   auth.js                   — JWT verify → req.userId
 models/
@@ -108,7 +112,8 @@ services/
   push.js                   — expo-server-sdk, sendPushNotifications()
   cron.js                   — node-cron, purge messages expirés toutes les minutes
 __tests__/
-  auth.test.js              — 13 tests (OTP flow + rate-limit)
+  auth.test.js              — OTP flow + rate-limit + parcours sans bypass + comptes de revue
+  config.unit.test.js       — 21 tests (vérification de la configuration de production)
   contacts.test.js          — 11 tests
   messages.test.js          — 21 tests (+ éphémères)
   account.test.js           — 12 tests (+ export RGPD)
@@ -183,12 +188,18 @@ Format ciphertext : `base64(cipher_bytes ‖ 16-byte GCM auth tag)` — compatib
 | `SERVER_PEPPER` | `dev_pepper_...` | secret 64 chars aléatoires | HMAC du numéro de téléphone |
 | `OTP_BYPASS_ENABLED` | `true` | `false` | Bypass SMS Infobip |
 | `OTP_BYPASS_CODE` | `123456` | *(non applicable)* | Code OTP fixe dev |
-| `DATABASE_URL` | `postgres://rope_user:...@localhost` | URL Hetzner managed DB | PostgreSQL |
-| `REDIS_URL` | `redis://localhost:6379` | URL Redis interne | Rate-limit + cache |
-| `INFOBIP_BASE_URL` | *(vide)* | `https://api.infobip.com` | SMS OTP |
+| `DATABASE_URL` | `postgres://rope_user:...@localhost` | construite par `docker-compose.prod.yml` | PostgreSQL |
+| `DATABASE_SSL` | *(vide → pas de SSL)* | `disable` (base sur la même machine) ou `require` (base managée) | SSL PostgreSQL ; vide en prod = SSL vérifié |
+| `REDIS_URL` | `redis://localhost:6379` | `redis://redis:6379` (interne) | Rate-limit OTP |
+| `INFOBIP_BASE_URL` | *(vide)* | URL personnelle Infobip, en `https://` | SMS OTP |
 | `INFOBIP_API_KEY` | *(vide)* | clé API Infobip | SMS OTP |
+| `ALLOWED_ORIGINS` | *(vide → `*`)* | `https://rope.app` | CORS de l'API et de socket.io (navigateurs seulement) |
+| `TRUST_PROXY` | *(vide)* | `1` (Caddy) | `req.ip` = IP du client ; sans lui, rate-limit partagé par tous |
+| `REVIEW_ACCOUNTS` | *(vide)* | `+numéro:code,...` le temps de la revue, puis vide | Code fixe pour les comptes de revue Apple/Google, sans SMS |
 | `PORT` | `3000` | `3000` (derrière Caddy) | Port HTTP |
-| `NODE_ENV` | `development` | `production` | Active SSL DB, rate-limit global |
+| `NODE_ENV` | `development` | `production` | Vérification de la config au démarrage, SSL DB, rate-limits stricts |
+
+En production, le backend **refuse de démarrer** si la configuration est dangereuse ou incomplète (bypass OTP, secret absent/court/de dev, Infobip, `ALLOWED_ORIGINS`, `TRUST_PROXY`, code de revue trivial) : voir `backend/src/config/env.js` et `docker compose ... logs backend`. Modèle complet : `.env.production.example`.
 
 ---
 
@@ -307,40 +318,62 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 
 ## Sprint 4 — Mise en ligne (Production EU)
 
+| Fonctionnalité | Status | Fichiers clés |
+|---|---|---|
+| `.env.*` ignorés par Git (secrets de prod) | ✅ | `.gitignore` |
+| Config de prod vérifiée au démarrage (refus si dangereuse) | ✅ | `backend/src/config/env.js`, `index.js` |
+| `trust proxy` derrière Caddy, CORS socket.io restreint | ✅ | `app.js`, `services/websocket.js` |
+| Comptes de revue App Store / Play Store (`REVIEW_ACCOUNTS`) | ✅ | `controllers/authController.js` |
+| OTP tiré par `crypto.randomInt` (au lieu de `Math.random`) | ✅ | `controllers/authController.js` |
+| Image de prod, compose de prod, Caddyfile, modèle `.env.production` | ✅ | `backend/Dockerfile.prod`, `docker-compose.prod.yml`, `Caddyfile` |
+| Initialisation du VPS (pare-feu, SSH, fail2ban, journaux 30 j) | ✅ | `deploy/cloud-init.yml` |
+| Serveur, domaine, Infobip, comptes stores, DPA | ⏳ comptes à créer | — |
+| URL d'API dans les builds EAS, CI GitHub Actions | ⏳ | `mobile/eas.json`, `.github/` |
+| Sauvegardes chiffrées + restauration testée | ⏳ | — |
+
 ### Infrastructure 100% Union Européenne
 
 | Tâche | Service EU | Notes |
 |---|---|---|
-| VPS backend | **Hetzner Cloud** (Helsinki ou Nuremberg) | CX21 min, Ubuntu 24.04 LTS |
-| Base de données | **Hetzner Managed PostgreSQL** ou self-hosted sur le même VPS | Évite les frais de transfert entre DC |
+| VPS backend | **Hetzner Cloud** (Helsinki ou Nuremberg) | CX22 ou équivalent, Ubuntu 24.04 LTS |
+| Base de données | Self-hosted sur le même VPS (choix actuel, `docker-compose.prod.yml`) | Réseau Docker interne, aucun port publié |
 | Redis | Self-hosted sur le VPS (container Docker) | Ou Hetzner Managed Redis si dispo |
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
 | Domaine | **Gandi.net** (FR) ou OVH | Évite Namecheap/GoDaddy (US) |
-| SMS OTP | **Infobip** (déjà intégré) ou **Vonage EU** | Données traitées en EU |
+| SMS OTP | **Infobip** (déjà intégré) ou un fournisseur européen | Lieu de traitement à fixer par le DPA (entité principale au Royaume-Uni) |
 | Push notifications | **Expo Push Service** (intermédiaire US) | Seul le token opaque transite, pas de contenu |
 | Object storage (futures pièces jointes) | **Hetzner Object Storage** (région EU) | Compatible S3 |
 | Monitoring | **Grafana Cloud EU** (région Frankfurt) ou self-hosted | Stack Grafana+Prometheus sur le VPS |
 | Backups | **Hetzner Snapshots** + exports PostgreSQL chiffrés | Chiffrement AES-256 avant upload |
 
-### Étapes de déploiement backend
+### Fichiers de production (prêts, testés en local le 20/12/2026)
 
-```bash
-# 1. Créer le VPS Hetzner (Helsinki — Finland, EU)
-# 2. Installer Docker + Docker Compose
-# 3. Cloner le repo, créer .env.production avec les vraies valeurs
-# 4. Lancer
-docker compose -f docker-compose.prod.yml up -d
+| Fichier | Rôle |
+|---|---|
+| `docker-compose.prod.yml` | Postgres + Redis (internes, aucun port publié) + backend + Caddy (seul exposé : 80/443). Journaux via journald. |
+| `Caddyfile` | HTTPS auto (Let's Encrypt) : `API_DOMAIN` → backend (WebSocket inclus), `SITE_DOMAIN` → site vitrine et pages légales. Aucun journal d'accès. |
+| `backend/Dockerfile.prod` | Node 24, dépendances de prod seules, utilisateur `node`, code en lecture seule, healthcheck |
+| `.env.production.example` | Modèle des secrets. La copie `.env.production` n'existe que sur le serveur (ignorée par Git). |
+| `deploy/cloud-init.yml` | Initialisation du VPS : Docker, pare-feu 22/80/443, SSH par clé, root interdit, fail2ban, mises à jour auto, journaux 30 jours, utilisateur `rope` |
 
-# 5. Caddy comme reverse proxy (Caddyfile)
-# api.rope.app {
-#   reverse_proxy localhost:3000
-# }
-```
+Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.localhost`, `SITE_DOMAIN=localhost`, `LOG_DRIVER=json-file` (journald n'existe pas sous Docker Desktop), projet `-p rope-smoke`.
 
-**Fichiers à créer pour la prod :**
-- `docker-compose.prod.yml` — sans `OTP_BYPASS_ENABLED`, avec SSL PostgreSQL, volumes persistants
-- `Caddyfile` — TLS auto Let's Encrypt, HSTS, headers sécurité
-- `.env.production` — **ne jamais commiter** (gitignore)
+### Mise en ligne, pas à pas
+
+1. **Serveur** — Hetzner Cloud → nouveau serveur : Helsinki, Ubuntu 24.04, CX22 ou équivalent (2 vCPU, 4 Go). Sélectionner sa **clé SSH**, coller `deploy/cloud-init.yml` dans « Cloud config ». Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé).
+2. **DNS** — enregistrements A (et AAAA) `rope.app`, `www.rope.app`, `api.rope.app` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
+3. **Code** — sur le serveur : `git clone` du dépôt (clé de déploiement GitHub en lecture seule si le dépôt est privé : `ssh-keygen -t ed25519`, puis la clé publique dans *Settings → Deploy keys*).
+4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : depuis le Mac, `rsync -av dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/`.
+5. **Secrets** — `cp .env.production.example .env.production && chmod 600 .env.production`, remplir (`openssl rand -hex 32` pour chaque secret).
+6. **Lancer** :
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+   docker compose --env-file .env.production -f docker-compose.prod.yml logs -f backend   # « Démarrage refusé » = config à corriger
+   curl https://api.rope.app/health
+   ```
+7. **Mettre à jour** : `git pull`, puis la même commande `up -d --build`.
+
+⚠️ **`SERVER_PEPPER` ne change jamais après la mise en ligne** : tous les numéros sont hachés avec, un nouveau pepper rend chaque compte introuvable. `JWT_SECRET` peut tourner (tout le monde est déconnecté).
 
 ### Étapes mobile (Expo / App Stores)
 
@@ -376,16 +409,20 @@ eas submit --platform android
 
 ### Checklist sécurité avant mise en ligne
 
-- [ ] `JWT_SECRET` et `SERVER_PEPPER` changés (64 chars, `openssl rand -hex 32`)
-- [ ] `OTP_BYPASS_ENABLED=false` en prod
-- [ ] PostgreSQL avec SSL forcé (`rejectUnauthorized: true` déjà en place si `NODE_ENV=production`)
-- [ ] Firewall VPS : seuls les ports 80, 443, 22 (SSH key only) ouverts
-- [ ] Fail2ban sur SSH
-- [ ] `ALLOWED_ORIGINS` restreint au domaine de l'app mobile
-- [ ] Rotation des secrets tous les 90 jours (agenda)
+Les points marqués 🔒 sont imposés par le code ou la configuration : le serveur refuse de démarrer, ou le script d'initialisation les applique. Reste à les constater sur le vrai serveur.
+
+- [ ] 🔒 `JWT_SECRET` et `SERVER_PEPPER` générés (64 chars, `openssl rand -hex 32`) — refus de démarrer sinon
+- [ ] 🔒 `OTP_BYPASS_ENABLED=false` en prod — figé dans `docker-compose.prod.yml` + refus de démarrer sinon
+- [ ] PostgreSQL : sur le même VPS, trafic limité au réseau Docker interne (`DATABASE_SSL=disable`, aucun port publié). Si base managée un jour : `DATABASE_SSL=require`
+- [ ] 🔒 Firewall VPS : seuls 80, 443, 22 (SSH par clé uniquement, root interdit) — `deploy/cloud-init.yml`
+- [ ] 🔒 Fail2ban sur SSH — `deploy/cloud-init.yml`
+- [ ] 🔒 `ALLOWED_ORIGINS` restreint (API et socket.io) — dérivé de `SITE_DOMAIN`
+- [ ] 🔒 `TRUST_PROXY=1` derrière Caddy (rate-limit par client)
+- [ ] Rotation de `JWT_SECRET` tous les 90 jours (agenda) — **jamais `SERVER_PEPPER`**
 - [ ] Backups PostgreSQL testés (restore drill)
-- [ ] Politique de rétention des logs (pas de PII, max 30 jours)
-- [ ] DPA (Data Processing Agreement) signé avec Hetzner et Infobip
+- [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement)
+- [ ] `REVIEW_ACCOUNTS` vidé après l'approbation des stores
+- [ ] DPA (Data Processing Agreement) signé avec Hetzner et le fournisseur SMS (lieu de traitement Infobip à fixer, voir `sms.js`)
 
 ### Roadmap Sprint 4+
 
