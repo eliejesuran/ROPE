@@ -1,10 +1,18 @@
 #cloud-config
-# ROPE — initialisation du serveur (Hetzner Cloud, Ubuntu 24.04).
+# ROPE — initialisation du serveur (UpCloud, Helsinki, Ubuntu 24.04).
 #
-# À coller dans le champ « Cloud config » lors de la création du serveur.
-# Sélectionner AUSSI votre clé SSH dans l'interface Hetzner : elle est
-# installée pour root, puis recopiée pour l'utilisateur « rope ». Sans clé,
-# le durcissement SSH est sauté, pour ne pas vous enfermer dehors.
+# Dans le panneau UpCloud :
+#   1. Account > Initialization scripts : créer un script et y coller ce
+#      fichier en entier (il commence par « #cloud-config »).
+#   2. Créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle
+#      « Ubuntu Server 24.04 LTS », votre clé SSH, service de métadonnées
+#      activé (obligatoire pour les modèles cloud-init), et choisir le script
+#      d'initialisation créé à l'étape 1.
+# La clé SSH est recopiée pour l'utilisateur « rope », qu'elle ait été
+# installée pour root ou pour l'utilisateur par défaut de l'image (ubuntu).
+# Sans clé, le durcissement SSH est sauté, pour ne pas vous enfermer dehors.
+# Le script ne dépend pas de l'hébergeur : il marche sur tout Ubuntu 24.04
+# avec cloud-init.
 #
 # Résultat, après 3 à 5 minutes :
 #   - Docker et Docker Compose, git
@@ -64,14 +72,22 @@ write_files:
       # Lancé une seule fois par cloud-init, après l'installation des paquets.
       set -euo pipefail
 
-      # 1. Utilisateur de déploiement « rope », avec la clé SSH de root
+      # 1. Utilisateur de déploiement « rope », avec les clés SSH posées par
+      #    l'hébergeur : pour root, ou pour l'utilisateur par défaut de
+      #    l'image (ubuntu), selon l'hébergeur. Seules les lignes qui
+      #    commencent par le type de clé sont reprises : cloud-init préfixe
+      #    parfois celles de root par command="..." pour y bloquer la connexion.
       id rope >/dev/null 2>&1 || useradd -m -s /bin/bash -G docker,sudo rope
       echo 'rope ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-rope
       chmod 440 /etc/sudoers.d/90-rope
       install -d -m 700 -o rope -g rope /home/rope/.ssh
-      if [ -s /root/.ssh/authorized_keys ]; then
-        install -m 600 -o rope -g rope /root/.ssh/authorized_keys /home/rope/.ssh/authorized_keys
+      keys=$(mktemp)
+      cat /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys 2>/dev/null \
+        | grep -E '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-)' | sort -u > "$keys" || true
+      if [ -s "$keys" ]; then
+        install -m 600 -o rope -g rope "$keys" /home/rope/.ssh/authorized_keys
       fi
+      rm -f "$keys"
 
       # 2. SSH : clé uniquement, root interdit. Seulement si une clé est en
       #    place. Fichier « 00- » : sshd garde la PREMIÈRE valeur lue, il doit
