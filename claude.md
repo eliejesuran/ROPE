@@ -338,7 +338,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
 | CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
 | Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ✅ acheté chez Infomaniak ; DNS A `@`, `www`, `api` → serveur (21/12) | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
-| Sauvegardes chiffrées + restauration testée | ⏳ | — |
+| Sauvegardes chiffrées chaque nuit (age, clé privée hors du serveur, 14 jours) + exercice de restauration. Testées sur Ubuntu 26.04 contre une copie de la pile de prod (empreintes des tables identiques après restauration, échecs sans fichier partiel ni base abîmée) | ✅ scripts 21/12 · ⏳ à installer sur le serveur (« Sauvegardes ») | `deploy/backup.sh`, `deploy/restore.sh`, `deploy/verify-backup.sh`, `deploy/rope-backup.{service,timer}` |
 
 ### Infrastructure 100% Union Européenne
 
@@ -353,7 +353,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Push notifications | **Expo Push Service** (intermédiaire US) | Seul le token opaque transite, pas de contenu |
 | Object storage (futures pièces jointes) | **UpCloud Managed Object Storage** (région EU) | Compatible S3 |
 | Monitoring | **Grafana Cloud EU** (région Frankfurt) ou self-hosted | Stack Grafana+Prometheus sur le VPS |
-| Backups | **UpCloud Simple Backup** (disque du serveur) + exports PostgreSQL chiffrés | Chiffrement AES-256 avant upload |
+| Backups | Exports PostgreSQL chiffrés sur le serveur (`deploy/backup.sh`) + copie sur le Mac ; **UpCloud Simple Backup** (disque entier) en option | Chiffrement **age** (X25519 + ChaCha20-Poly1305) avant écriture, clé privée jamais sur le serveur |
 
 ### Fichiers de production (prêts, testés en local le 20/12/2026)
 
@@ -363,7 +363,10 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | `Caddyfile` | HTTPS auto (Let's Encrypt) : `API_DOMAIN` → backend (WebSocket inclus), `SITE_DOMAIN` → site vitrine et pages légales. Aucun journal d'accès. |
 | `backend/Dockerfile.prod` | Node 24, dépendances de prod seules, utilisateur `node`, code en lecture seule, healthcheck |
 | `.env.production.example` | Modèle des secrets. La copie `.env.production` n'existe que sur le serveur (ignorée par Git). |
-| `deploy/cloud-init.yml` | Initialisation du VPS : Docker, pare-feu 22/80/443, SSH par clé, root interdit, fail2ban, mises à jour auto, swap 1 Go, journaux 30 jours, utilisateur `rope` |
+| `deploy/cloud-init.yml` | Initialisation du VPS : Docker, pare-feu 22/80/443, SSH par clé, root interdit, fail2ban, mises à jour auto, swap 1 Go, journaux 30 jours, `age`, utilisateur `rope` |
+| `deploy/backup.sh` + `rope-backup.{service,timer}` | Sauvegarde chiffrée de la base et de `.env.production`, chaque nuit vers 3 h 30, conservation 14 jours (`~/backups`) |
+| `deploy/verify-backup.sh` | Exercice de restauration sur le Mac, dans une base jetable : ne touche pas à la production |
+| `deploy/restore.sh` | Restauration en production (écrase la base, `--ecraser-la-base` obligatoire), en une transaction |
 
 Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.localhost`, `SITE_DOMAIN=localhost`, `LOG_DRIVER=json-file` (journald n'existe pas sous Docker Desktop), projet `-p rope-smoke`.
 
@@ -407,6 +410,39 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 - Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
 - Passage à Infobip : vraie URL et vraie clé, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et signer le DPA.
 
+### Sauvegardes
+
+Chaque nuit, `deploy/backup.sh` exporte la base et `.env.production` (sans `SERVER_PEPPER`, une base restaurée ne retrouve aucun compte), les chiffre avec **age** vers une clé publique, et garde 14 jours de sauvegardes dans `~/backups`. La clé privée reste sur le Mac : qui prend le serveur ne peut pas lire les sauvegardes. Rien n'est écrit en clair sur le disque. La politique de confidentialité annonce ces 14 jours (section 6).
+
+1. **Clé, sur le Mac** (une fois). Ranger aussi une copie du fichier de clé dans le gestionnaire de mots de passe : clé perdue = sauvegardes illisibles.
+   ```bash
+   brew install age
+   mkdir -p ~/.config/rope && age-keygen -o ~/.config/rope/sauvegarde-age.txt && chmod 600 ~/.config/rope/sauvegarde-age.txt
+   ```
+   La commande affiche `Public key: age1...` : c'est la clé publique, à mettre sur le serveur.
+2. **Serveur** : `git pull` ; ajouter `BACKUP_RECIPIENT=age1...` dans `.env.production` ; puis
+   ```bash
+   sudo apt install -y age      # déjà là sur un serveur créé avec le cloud-init.yml actuel
+   sudo cp ~/ROPE/deploy/rope-backup.service ~/ROPE/deploy/rope-backup.timer /etc/systemd/system/
+   sudo systemctl daemon-reload && sudo systemctl enable --now rope-backup.timer
+   sudo systemctl start rope-backup.service && journalctl -u rope-backup.service -n 5 --no-pager   # première sauvegarde tout de suite
+   systemctl list-timers rope-backup.timer                                                       # prochaine exécution
+   ```
+3. **Copie hors du serveur**, depuis le Mac (chiffrée : sans risque hors du serveur). `--delete` applique aussi les 14 jours à la copie. Dossier hors d'iCloud Drive :
+   ```bash
+   rsync -av --delete -e "ssh -i ~/.ssh/rope_upcloud" rope@<IP>:backups/ ~/ROPE-sauvegardes/
+   ```
+4. **Exercice de restauration** (chaque mois, et après toute modification du schéma) : restaure dans une base jetable sur le Mac, ne touche pas à la production.
+   ```bash
+   deploy/verify-backup.sh ~/ROPE-sauvegardes/rope-AAAAMMJJ-HHMMSS.dump.age
+   ```
+5. **Restauration en production** (écrase la base ; tout ce qui a été écrit depuis la sauvegarde est perdu). Déchiffrée sur le Mac, envoyée par SSH, en une transaction (échec = base inchangée), backend arrêté puis relancé :
+   ```bash
+   age -d -i ~/.config/rope/sauvegarde-age.txt ~/ROPE-sauvegardes/rope-AAAAMMJJ-HHMMSS.dump.age \
+     | ssh -i ~/.ssh/rope_upcloud rope@<IP> ROPE/deploy/restore.sh --ecraser-la-base
+   ```
+   Sur un **nouveau** serveur : déchiffrer aussi `rope-AAAAMMJJ-HHMMSS.env.age` pour retrouver `.env.production` (même `SERVER_PEPPER`), lancer la pile, puis restaurer.
+
 ### Étapes mobile (Expo / App Stores)
 
 Projet EAS déjà créé (compte Expo `exjesu`, `extra.eas.projectId` dans `app.json`), EAS CLI installée et connectée. Comptes : Apple Developer ✅, Expo ✅, Google Play Console ⏳ (25 $ une fois).
@@ -447,7 +483,7 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 - [x] 🔒 `ALLOWED_ORIGINS` restreint (API et socket.io) — dérivé de `SITE_DOMAIN`
 - [x] 🔒 `TRUST_PROXY=1` derrière Caddy (rate-limit par client)
 - [ ] Rotation de `JWT_SECRET` tous les 90 jours (agenda) — **jamais `SERVER_PEPPER`**
-- [ ] Backups PostgreSQL testés (restore drill)
+- [ ] Backups PostgreSQL testés (restore drill) — scripts testés le 21/12 ; reste l'installation sur le serveur et un premier `verify-backup.sh` sur une vraie sauvegarde (« Sauvegardes »)
 - [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement) (à constater : `cat /etc/systemd/journald.conf.d/rope.conf`)
 - [ ] `REVIEW_ACCOUNTS` vidé après l'approbation des stores
 - [ ] DPA (Data Processing Agreement) : celui d'UpCloud est intégré à ses conditions d'utilisation (contraignant dès leur acceptation, sous-traitants = ses filiales à 100 %, liste en annexe 1). Reste à le relire, et à en signer un avec le fournisseur SMS (lieu de traitement Infobip à fixer, voir `sms.js`)
