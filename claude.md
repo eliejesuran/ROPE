@@ -44,10 +44,9 @@ curl http://localhost:3000/health
 # Tests (Docker doit tourner)
 cd backend && npm test
 
-# App mobile
+# App mobile (aucune adresse à configurer, voir plus bas)
 cd mobile
-echo 'EXPO_PUBLIC_API_URL=http://<HOST_IP>:3000' > .env
-npx expo start
+npx expo start --dev-client
 ```
 
 **Deux simulateurs iOS** :
@@ -64,7 +63,11 @@ Flux de test complet :
 4. iPhone B : ouvre la même conversation → récupère l'init X3DH → même clé dérivée
 5. Les deux échangent des messages chiffrés `🔒`
 
-> **Sur réseau réel** : `ifconfig | grep "inet "` pour l'IP locale, ou `ngrok http 3000`.
+> **Adresse du backend en développement** : l'app la déduit de la machine qui sert Metro, port 3000 (`mobile/src/services/config.ts`). Le simulateur obtient `http://127.0.0.1:3000`, un iPhone sur le même réseau `http://<IP du Mac>:3000`, et l'adresse suit le Mac quand il change de réseau (Wi-Fi, partage de connexion). Le journal de Metro affiche `[Config] API : …` au démarrage de l'app. Ne mettre `EXPO_PUBLIC_API_URL` dans `mobile/.env` que pour un backend ailleurs (`ngrok http 3000`) : une adresse figée là casse l'app dès que le Mac change d'IP. Après toute modification de `mobile/.env` : relancer Metro avec `--clear`.
+>
+> **Compte de test** (un seul appareil sous la main) : `ROPE_BOT=1 npx jest src/__tests__/devBot.test.ts --testTimeout=99999999` dans `mobile/` lance le compte `+32499000099` contre le backend local. Il répond à chaque message par « Reçu et déchiffré : « … » ». Options et journal : en-tête de `mobile/src/__tests__/devBot.test.ts`.
+>
+> **Après un changement de version d'un module natif** (`package.json` mobile) : le build de développement installé (simulateur ou iPhone) contient encore l'ancien code natif. Simulateur : `cd mobile/ios && pod install`, puis recompiler. iPhone : nouveau `eas build --profile development --platform ios`.
 
 ### ⚠️ Après tout `npm install` côté backend
 
@@ -483,7 +486,7 @@ eas submit --platform ios
 eas submit --platform android
 ```
 
-**URL de l'API** : dans `mobile/eas.json`, profils `preview` et `production` (`EXPO_PUBLIC_API_URL`, pas un secret : elle finit dans l'app). `ROPE_RELEASE=1` y active le garde-fou de `mobile/app.config.js` : un build de distribution sans URL https est refusé avant l'envoi. Le profil `development` garde `mobile/.env` (backend local). `preview` produit un APK Android installable directement.
+**URL de l'API** : dans `mobile/eas.json`, profils `preview` et `production` (`EXPO_PUBLIC_API_URL`, pas un secret : elle finit dans l'app). `ROPE_RELEASE=1` y active le garde-fou de `mobile/app.config.js` : un build de distribution sans URL https est refusé avant l'envoi. Le profil `development` vise le backend local, sur la machine qui sert Metro (`mobile/.env` seulement pour un backend distant). `preview` produit un APK Android installable directement.
 
 ### Checklist sécurité avant mise en ligne
 

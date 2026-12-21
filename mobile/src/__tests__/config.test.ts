@@ -2,7 +2,7 @@
  * URL du backend selon le type de build (services/config.ts) et garde-fou
  * de build (app.config.js).
  */
-import { resolveApiUrl } from '../services/config';
+import { resolveApiUrl, devApiUrlFromHost } from '../services/config';
 
 describe('resolveApiUrl — développement', () => {
   it('prend localhost par défaut', () => {
@@ -12,6 +12,35 @@ describe('resolveApiUrl — développement', () => {
 
   it('accepte http sur le réseau local (mobile/.env)', () => {
     expect(resolveApiUrl('http://192.168.1.20:3000', true)).toBe('http://192.168.1.20:3000');
+  });
+
+  it('suit la machine qui sert Metro quand mobile/.env ne fixe rien', () => {
+    expect(resolveApiUrl(undefined, true, '192.168.1.41:8081')).toBe('http://192.168.1.41:3000');
+    expect(resolveApiUrl('', true, 'localhost:8081')).toBe('http://localhost:3000');
+  });
+
+  it('garde la priorité à une URL explicite (backend distant)', () => {
+    expect(resolveApiUrl('https://abc.ngrok.app', true, '192.168.1.41:8081')).toBe('https://abc.ngrok.app');
+  });
+
+  it('ignore l\u2019hôte de Metro dans un build de distribution', () => {
+    expect(resolveApiUrl('https://api.ropeapp.eu', false, '192.168.1.41:8081')).toBe('https://api.ropeapp.eu');
+    expect(() => resolveApiUrl(undefined, false, '192.168.1.41:8081')).toThrow(/manquant/);
+  });
+});
+
+describe('devApiUrlFromHost', () => {
+  it('extrait l\u2019hôte du manifeste ou de l\u2019URL du bundle', () => {
+    expect(devApiUrlFromHost('172.20.10.2:8081')).toBe('http://172.20.10.2:3000');
+    expect(devApiUrlFromHost('http://localhost:8081/index.bundle?platform=ios&dev=true')).toBe('http://localhost:3000');
+    expect(devApiUrlFromHost('[::1]:8081')).toBe('http://[::1]:3000');
+    expect(devApiUrlFromHost('mac.local')).toBe('http://mac.local:3000');
+  });
+
+  it('renvoie null sans hôte', () => {
+    expect(devApiUrlFromHost(undefined)).toBeNull();
+    expect(devApiUrlFromHost('')).toBeNull();
+    expect(devApiUrlFromHost('http://')).toBeNull();
   });
 });
 
