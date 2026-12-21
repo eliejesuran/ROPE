@@ -348,7 +348,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
 | CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
 | Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ✅ acheté chez Infomaniak ; DNS A `@`, `www`, `api` → serveur (21/12) | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
-| Sauvegardes chiffrées chaque nuit (age, clé privée hors du serveur, 14 jours) + exercice de restauration. Testées sur Ubuntu 26.04 contre une copie de la pile de prod (empreintes des tables identiques après restauration, échecs sans fichier partiel ni base abîmée) | ✅ scripts 21/12 · ⏳ à installer sur le serveur (« Sauvegardes ») | `deploy/backup.sh`, `deploy/restore.sh`, `deploy/verify-backup.sh`, `deploy/rope-backup.{service,timer}` |
+| Sauvegardes chiffrées chaque nuit (age, clé privée hors du serveur, 14 jours) + exercice de restauration. Testées sur Ubuntu 26.04 contre une copie de la pile de prod (empreintes des tables identiques après restauration, échecs sans fichier partiel ni base abîmée) | ✅ installées sur le serveur le 21/12 (timer chaque nuit, première sauvegarde restaurée sur le Mac) | `deploy/backup.sh`, `deploy/restore.sh`, `deploy/verify-backup.sh`, `deploy/rope-backup.{service,timer}` |
 | Lecture des signalements (règle 1.2 d'Apple) : liste, alerte au-delà de 24 h, `traiter <id>` | ✅ 21/12 | `deploy/reports.sh` |
 | Suspension des comptes abusifs : plus de connexion (aucun SMS), jetons refusés, introuvable, plus de messages reçus. Posée et levée par `reports.sh suspendre` et `reports.sh lever` | ✅ 21/12 | `services/suspension.js`, `middleware/auth.js`, `deploy/reports.sh` |
 | Alertes de modération : notification au(x) numéro(s) de `MODERATION_ALERT_PHONES` à chaque signalement, rappel à 9 h (Bruxelles) s'il en reste ; aucune donnée du signalement dans la notification | ✅ 21/12 | `services/moderationAlerts.js`, `services/cron.js` |
@@ -434,9 +434,9 @@ Chaque nuit, `deploy/backup.sh` exporte la base et `.env.production` (sans `SERV
 1. **Clé, sur le Mac** (une fois). Ranger aussi une copie du fichier de clé dans le gestionnaire de mots de passe : clé perdue = sauvegardes illisibles.
    ```bash
    brew install age
-   mkdir -p ~/.config/rope && age-keygen -o ~/.config/rope/sauvegarde-age.txt && chmod 600 ~/.config/rope/sauvegarde-age.txt
+   mkdir -p ~/.config/rope && age-keygen -pq=false -o ~/.config/rope/sauvegarde-age.txt && chmod 600 ~/.config/rope/sauvegarde-age.txt
    ```
-   La commande affiche `Public key: age1...` : c'est la clé publique, à mettre sur le serveur.
+   La commande affiche `Public key: age1...` : c'est la clé publique, à mettre sur le serveur (la retrouver : `age-keygen -y ~/.config/rope/sauvegarde-age.txt`). `-pq=false` est obligatoire : depuis la version 1.4, `age-keygen` crée par défaut une clé post-quantique (`age1pq1...`) que l'`age` d'Ubuntu (1.2.1) ne sait pas utiliser. Au déchiffrement, l'`age` du Mac affiche un avertissement sur les ordinateurs quantiques : il est attendu. Passer en post-quantique quand Ubuntu fournira `age` 1.3 ou plus (nouvelle clé, `BACKUP_RECIPIENT` à remplacer).
 2. **Serveur** : `git pull` ; ajouter `BACKUP_RECIPIENT=age1...` dans `.env.production` ; puis
    ```bash
    sudo apt install -y age      # déjà là sur un serveur créé avec le cloud-init.yml actuel
@@ -500,7 +500,7 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 - [x] 🔒 `ALLOWED_ORIGINS` restreint (API et socket.io) — dérivé de `SITE_DOMAIN`
 - [x] 🔒 `TRUST_PROXY=1` derrière Caddy (rate-limit par client)
 - [ ] Rotation de `JWT_SECRET` tous les 90 jours (agenda) — **jamais `SERVER_PEPPER`**
-- [ ] Backups PostgreSQL testés (restore drill) — scripts testés le 21/12 ; reste l'installation sur le serveur et un premier `verify-backup.sh` sur une vraie sauvegarde (« Sauvegardes »)
+- [x] Backups PostgreSQL testés (restore drill) — installés sur le serveur le 21/12 ; première sauvegarde copiée sur le Mac et restaurée par `verify-backup.sh` (10 tables, comme la production). À refaire chaque mois (« Sauvegardes »)
 - [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement) (à constater : `cat /etc/systemd/journald.conf.d/rope.conf`)
 - [ ] `REVIEW_ACCOUNTS` vidé après l'approbation des stores
 - [ ] DPA (Data Processing Agreement) : celui d'UpCloud est intégré à ses conditions d'utilisation (contraignant dès leur acceptation, sous-traitants = ses filiales à 100 %, liste en annexe 1). Reste à le relire, et à en signer un avec le fournisseur SMS (lieu de traitement Infobip à fixer, voir `sms.js`)
