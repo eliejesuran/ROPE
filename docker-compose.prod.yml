@@ -74,6 +74,7 @@ services:
       INFOBIP_API_KEY: ${INFOBIP_API_KEY:?INFOBIP_API_KEY manquant dans .env.production}
       ALLOWED_ORIGINS: https://${SITE_DOMAIN:?SITE_DOMAIN manquant dans .env.production}
       REVIEW_ACCOUNTS: ${REVIEW_ACCOUNTS:-}
+      MODERATION_ALERT_PHONES: ${MODERATION_ALERT_PHONES:-}
     logging: *logging
 
   caddy:

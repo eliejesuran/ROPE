@@ -1,6 +1,7 @@
 const cron = require('node-cron');
 const { pool } = require('../models/db');
 const logger = require('./logger');
+const { remindPendingReports } = require('./moderationAlerts');
 
 /** Efface le contenu des messages éphémères arrivés à expiration. */
 async function purgeExpiredMessages() {
@@ -22,20 +23,33 @@ async function purgeExpiredOtpCodes() {
   return rowCount;
 }
 
-function schedule(expression, label, job) {
+/**
+ * Supprime les signalements traités depuis plus de 12 mois (durée annoncée par
+ * la politique de confidentialité). Un signalement non traité est gardé.
+ */
+async function purgeHandledReports() {
+  const { rowCount } = await pool.query(
+    `DELETE FROM reports WHERE handled_at IS NOT NULL AND handled_at < NOW() - INTERVAL '12 months'`
+  );
+  return rowCount;
+}
+
+function schedule(expression, label, job, options) {
   cron.schedule(expression, async () => {
     try {
       const count = await job();
-      if (count > 0) logger.info(`Purged ${label}`, { count });
+      if (count > 0) logger.info(`Cron: ${label}`, { count });
     } catch (err) {
-      logger.error(`Cron: purge ${label} failed`, { error: err.message });
+      logger.error(`Cron: ${label} failed`, { error: err.message });
     }
-  });
+  }, options);
 }
 
 function startCronJobs() {
-  schedule('* * * * *', 'expired messages', purgeExpiredMessages);
-  schedule('*/10 * * * *', 'expired OTP codes', purgeExpiredOtpCodes);
+  schedule('* * * * *', 'purge expired messages', purgeExpiredMessages);
+  schedule('*/10 * * * *', 'purge expired OTP codes', purgeExpiredOtpCodes);
+  schedule('15 4 * * *', 'purge handled reports', purgeHandledReports);
+  schedule('0 9 * * *', 'remind pending reports', remindPendingReports, { timezone: 'Europe/Brussels' });
 }
 
-module.exports = { startCronJobs, purgeExpiredMessages, purgeExpiredOtpCodes };
+module.exports = { startCronJobs, purgeExpiredMessages, purgeExpiredOtpCodes, purgeHandledReports };

@@ -8,6 +8,8 @@ const {
   databaseSsl,
   parseReviewAccounts,
   reviewCodeFor,
+  parseModeratorPhones,
+  moderatorPhones,
   checkEnv,
 } = require('../config/env');
 
@@ -162,5 +164,26 @@ describe('allowedOrigins / trustProxy / databaseSsl', () => {
     expect(databaseSsl({ NODE_ENV: 'production', DATABASE_SSL: 'disable' })).toBe(false);
     expect(databaseSsl({ NODE_ENV: 'development', DATABASE_SSL: 'require' })).toEqual({ rejectUnauthorized: true });
     expect(databaseSsl({ NODE_ENV: 'development' })).toBe(false);
+  });
+});
+
+describe('MODERATION_ALERT_PHONES', () => {
+  it('lit une liste de numéros E.164', () => {
+    expect(parseModeratorPhones(' +32470000001, +33600000002 ')).toEqual(['+32470000001', '+33600000002']);
+    expect(parseModeratorPhones('')).toEqual([]);
+    expect(parseModeratorPhones(undefined)).toEqual([]);
+  });
+
+  it('refuse un numéro mal formé, au démarrage comme à l\'usage', () => {
+    expect(() => parseModeratorPhones('+32470000001,0470000002')).toThrow(/E\.164/);
+    expect(checkEnv({ MODERATION_ALERT_PHONES: '0470' }).errors.join()).toMatch(/MODERATION_ALERT_PHONES/);
+    expect(moderatorPhones({ MODERATION_ALERT_PHONES: '0470' })).toEqual([]);
+  });
+
+  it('prévient en production quand personne n\'est alerté', () => {
+    expect(checkEnv(prodEnv()).warnings.join()).toMatch(/MODERATION_ALERT_PHONES/);
+    const { errors, warnings } = checkEnv(prodEnv({ MODERATION_ALERT_PHONES: '+32470000001' }));
+    expect(errors).toEqual([]);
+    expect(warnings.join()).not.toMatch(/MODERATION_ALERT_PHONES/);
   });
 });

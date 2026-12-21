@@ -5,6 +5,7 @@ const router = express.Router();
 const { authenticate } = require('../middleware/auth');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
+const { notifyNewReport } = require('../services/moderationAlerts');
 
 router.use(authenticate);
 
@@ -51,6 +52,14 @@ router.post('/reports', async (req, res) => {
     );
 
     logger.warn('Report received', { reportId: inserted[0].id, reason });
+
+    // L'alerte ne doit jamais faire échouer le signalement, déjà enregistré
+    try {
+      await notifyNewReport();
+    } catch (err) {
+      logger.error('Moderation alert failed', { error: err.message });
+    }
+
     res.status(201).json({ success: true });
   } catch (err) {
     logger.error('moderation/reports error', { error: err.message });

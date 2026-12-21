@@ -72,6 +72,30 @@ function parseReviewAccounts(raw) {
   return accounts;
 }
 
+// ── Alertes de modération ─────────────────────────────────────────────────────
+// Numéros des personnes prévenues (notification push sur leur app ROPE) à chaque
+// signalement, et chaque matin s'il en reste à traiter :
+//   MODERATION_ALERT_PHONES=+32470000001,+33600000002
+function parseModeratorPhones(raw) {
+  const value = (raw || '').trim();
+  if (!value) return [];
+  return value.split(',').map((p) => p.trim()).map((phone) => {
+    if (!E164.test(phone)) {
+      throw new Error('MODERATION_ALERT_PHONES : numéros au format E.164 séparés par des virgules (ex. +32470000001)');
+    }
+    return phone;
+  });
+}
+
+/** Numéros des modérateurs ; configuration invalide (déjà signalée au démarrage) : aucun. */
+function moderatorPhones(env = process.env) {
+  try {
+    return parseModeratorPhones(env.MODERATION_ALERT_PHONES);
+  } catch {
+    return [];
+  }
+}
+
 /** Code fixe du numéro s'il s'agit d'un compte de revue, sinon null. */
 function reviewCodeFor(phone, env = process.env) {
   try {
@@ -107,6 +131,13 @@ function checkEnv(env = process.env) {
   let reviewAccounts = new Map();
   try {
     reviewAccounts = parseReviewAccounts(env.REVIEW_ACCOUNTS);
+  } catch (err) {
+    errors.push(err.message);
+  }
+
+  let moderators = [];
+  try {
+    moderators = parseModeratorPhones(env.MODERATION_ALERT_PHONES);
   } catch (err) {
     errors.push(err.message);
   }
@@ -151,6 +182,10 @@ function checkEnv(env = process.env) {
     warnings.push(`${reviewAccounts.size} compte(s) de revue actif(s) : vider REVIEW_ACCOUNTS après l'approbation des stores`);
   }
 
+  if (moderators.length === 0) {
+    warnings.push('MODERATION_ALERT_PHONES vide : aucun signalement ne déclenche d\'alerte (lire deploy/reports.sh chaque jour)');
+  }
+
   if (databaseSsl(env) === false) {
     warnings.push('SSL PostgreSQL désactivé : acceptable seulement si la base tourne sur la même machine (réseau Docker interne)');
   }
@@ -164,5 +199,7 @@ module.exports = {
   databaseSsl,
   parseReviewAccounts,
   reviewCodeFor,
+  parseModeratorPhones,
+  moderatorPhones,
   checkEnv,
 };

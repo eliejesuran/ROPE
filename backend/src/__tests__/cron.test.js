@@ -3,7 +3,7 @@
 const request = require('supertest');
 const { createApp } = require('../app');
 const { pool, initDB } = require('../models/db');
-const { purgeExpiredMessages, purgeExpiredOtpCodes } = require('../services/cron');
+const { purgeExpiredMessages, purgeExpiredOtpCodes, purgeHandledReports } = require('../services/cron');
 const { TEST_PUBLIC_KEY } = require('./helpers/auth');
 
 jest.mock('../services/websocket', () => ({
@@ -84,6 +84,26 @@ describe('purgeExpiredMessages', () => {
       { ciphertext: '', iv: '', supprime: true },
       { ciphertext: 'futur', iv: 'iv2', supprime: false },
       { ciphertext: 'permanent', iv: 'iv3', supprime: false },
+    ]);
+  });
+});
+
+describe('purgeHandledReports', () => {
+  it('supprime les signalements traités depuis plus de 12 mois, garde les autres', async () => {
+    await pool.query('DELETE FROM reports');
+    await pool.query(
+      `INSERT INTO reports (reason, details, created_at, handled_at) VALUES
+         ('spam', 'traité il y a 13 mois', NOW() - INTERVAL '14 months', NOW() - INTERVAL '13 months'),
+         ('spam', 'traité il y a 11 mois', NOW() - INTERVAL '12 months', NOW() - INTERVAL '11 months'),
+         ('spam', 'jamais traité, reçu il y a 2 ans', NOW() - INTERVAL '2 years', NULL)`
+    );
+
+    expect(await purgeHandledReports()).toBe(1);
+
+    const { rows } = await pool.query('SELECT details FROM reports ORDER BY details');
+    expect(rows.map((r) => r.details)).toEqual([
+      'jamais traité, reçu il y a 2 ans',
+      'traité il y a 11 mois',
     ]);
   });
 });
