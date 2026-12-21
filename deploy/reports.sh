@@ -8,6 +8,15 @@
 #   reports.sh                  signalements à traiter, du plus ancien au plus récent
 #   reports.sh tous             les 50 derniers, traités compris
 #   reports.sh traiter <id>     marque un signalement comme traité (8 premiers caractères de l'id)
+#   reports.sh suspendre <compte>   suspend un compte abusif (identifiant complet, ligne « compte signalé »)
+#   reports.sh lever <compte>       lève la suspension
+#   reports.sh suspendus            comptes suspendus
+#
+# Un compte suspendu ne peut plus se connecter, n'est plus trouvable et ne
+# reçoit plus de messages (backend/src/services/suspension.js). Effet immédiat.
+# Ses demandes RGPD (export, suppression) arrivent à privacy@ : lever la
+# suspension le temps qu'il les fasse depuis l'app.
+# Les signalements traités sont supprimés au bout de 12 mois (backend, cron).
 #
 # Le serveur ne voit jamais le contenu des messages : un signalement donne le
 # motif, les précisions écrites par son auteur et les comptes concernés
@@ -38,7 +47,11 @@ SELECT left(r.id::text, 8) AS "signalement",
                      WHEN 'illegal' THEN 'contenu illégal' ELSE 'autre' END AS "motif",
        r.details AS "précisions",
        CASE WHEN visé.id IS NULL OR visé.deleted_at IS NOT NULL THEN 'compte supprimé'
-            ELSE '…' || visé.phone_last4 || '  (' || visé.id || ')' END AS "compte signalé",
+            ELSE '…' || visé.phone_last4 || '  (' || visé.id || ')'
+                 || CASE WHEN visé.suspended_at IS NOT NULL
+                         THEN '  SUSPENDU depuis le ' || to_char(visé.suspended_at AT TIME ZONE 'Europe/Brussels', 'DD/MM/YYYY')
+                         ELSE '' END
+       END AS "compte signalé",
        -- Un auteur qui a supprimé son compte devient anonyme (reporter_id NULL) :
        -- chacun de ses signalements compte alors pour un auteur.
        (SELECT count(*) || ' signalement(s), par ' ||
@@ -95,7 +108,47 @@ SQL
 )
     if [ -n "$fait" ]; then echo "Signalement $fait marqué comme traité."; else echo "Signalement $id déjà traité."; fi
     ;;
+  suspendre|lever)
+    compte="${2:-}"
+    uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    [[ "$compte" =~ $uuid ]] \
+      || die "usage : reports.sh $1 <identifiant complet du compte, ligne « compte signalé »>"
+    if [ "$1" = suspendre ]; then
+      fait=$(psql_rope -At -v compte="$compte" <<'SQL'
+UPDATE users SET suspended_at = now()
+WHERE id = :'compte' AND deleted_at IS NULL AND suspended_at IS NULL
+RETURNING '…' || phone_last4;
+SQL
+)
+      [ -n "$fait" ] && { echo "Compte $fait suspendu : plus de connexion, plus de messages."; exit 0; }
+    else
+      fait=$(psql_rope -At -v compte="$compte" <<'SQL'
+UPDATE users SET suspended_at = NULL
+WHERE id = :'compte' AND suspended_at IS NOT NULL
+RETURNING '…' || phone_last4;
+SQL
+)
+      [ -n "$fait" ] && { echo "Suspension du compte $fait levée."; exit 0; }
+    fi
+    etat=$(psql_rope -At -v compte="$compte" <<'SQL'
+SELECT CASE WHEN deleted_at IS NOT NULL THEN 'supprimé'
+            WHEN suspended_at IS NOT NULL THEN 'déjà suspendu' ELSE 'non suspendu' END
+FROM users WHERE id = :'compte';
+SQL
+)
+    [ -n "$etat" ] || die "aucun compte $compte"
+    echo "Rien à faire : compte $etat."
+    ;;
+  suspendus)
+    psql_rope -P pager=off -P footer=off <<'SQL'
+SELECT '…' || u.phone_last4 AS "compte", u.id AS "identifiant",
+       to_char(u.suspended_at AT TIME ZONE 'Europe/Brussels', 'DD/MM/YYYY HH24:MI') AS "suspendu le",
+       (SELECT count(*) FROM reports r WHERE r.reported_id = u.id) AS "signalements"
+FROM users u WHERE u.suspended_at IS NOT NULL AND u.deleted_at IS NULL
+ORDER BY u.suspended_at;
+SQL
+    ;;
   *)
-    die "commande inconnue « $1 » (rien, tous, ou traiter <id>)"
+    die "commande inconnue « $1 » (rien, tous, traiter, suspendre, lever, suspendus)"
     ;;
 esac
