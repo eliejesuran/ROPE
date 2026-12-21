@@ -14,6 +14,7 @@ import {
   type DRHeader,
 } from '../services/crypto';
 import { ensureSession } from '../services/session';
+import { mergePage, upsertMessage, sameList } from '../services/messageList';
 import { getPlaintext, setPlaintext } from '../services/messageStore';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
@@ -94,7 +95,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   //   1. local store hit  → done (covers everything already seen + own sends)
   //   2. own message miss → undecryptable by design (sending-chain key), placeholder
   //   3. never-seen incoming message → decrypt once, persist plaintext
-  const decrypt = useCallback(async (msg: Message): Promise<Message> => {
+  const decryptOnce = useCallback(async (msg: Message): Promise<Message> => {
     const cached = await getPlaintext(convId, msg.id);
     if (cached !== null) return { ...msg, plaintext: cached };
 
@@ -121,12 +122,24 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       // its single-use key is consumed but the plaintext is already cached.
       const late = await getPlaintext(convId, msg.id);
       if (late !== null) return { ...msg, plaintext: late };
-      // A fresh message we can't decrypt can mean the peer reinstalled the
-      // app (new identity, new ratchet) — trigger one identity re-check.
+      // A fresh message we can't decrypt can mean the peer rebuilt the session
+      // (reinstall, new init) — reconcile once with the server.
       identityRecheckRef.current?.();
       return { ...msg, plaintext: '[Clé incorrecte ou manquante]', error: true };
     }
   }, [convId, user]);
+
+  // One decryption per message id at a time: the socket and a reload can hand
+  // us the same message concurrently, and its single-use key only works once.
+  // Concurrent callers share the same result instead of racing for the key.
+  const decryptInFlight = useRef(new Map<string, Promise<Message>>());
+  const decrypt = useCallback((msg: Message): Promise<Message> => {
+    const pending = decryptInFlight.current.get(msg.id);
+    if (pending) return pending;
+    const run = decryptOnce(msg).finally(() => decryptInFlight.current.delete(msg.id));
+    decryptInFlight.current.set(msg.id, run);
+    return run;
+  }, [decryptOnce]);
 
   // Coalesced: reconnect + foreground can both request a reload at once —
   // a single in-flight pass serves both callers.
@@ -142,16 +155,11 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         for (const msg of raw) {
           decrypted.push(await decrypt(msg));
         }
-        // Merge: keep what isn't in this page — live socket arrivals AND older
-        // paginated messages — then restore chronological order
+        // Merge: keep what isn't in this page (live arrivals, older pages), never
+        // downgrade a decrypted message to an error, restore chronological order
         setMessages(prev => {
-          const loaded = new Set(decrypted.map(m => m.id));
-          const merged = [...decrypted, ...prev.filter(m => !loaded.has(m.id))]
-            .sort((x, y) => new Date(x.sent_at).getTime() - new Date(y.sent_at).getTime());
-          // Polled reload: skip the re-render when nothing actually changed
-          const unchanged = merged.length === prev.length
-            && merged.every((m, i) => m.id === prev[i].id && m.plaintext === prev[i].plaintext);
-          return unchanged ? prev : merged;
+          const merged = mergePage(prev, decrypted);
+          return sameList(merged, prev) ? prev : merged;
         });
       } catch (err: any) {
         console.error('Failed to load messages', err.message);
@@ -222,20 +230,18 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   useEffect(() => {
     identityRecheckDone.current = false;
     // A fresh message we couldn't decrypt while the conversation is open can
-    // mean the peer reinstalled — one re-check per mount: if the identity
-    // really changed, reset, re-handshake and catch up (the failed message
-    // becomes decryptable: it sits at the start of the new sending chain).
+    // mean the peer rebuilt the session (reinstall, new identity, or a new
+    // init with the same identity). One reconciliation per mount: ensureSession
+    // keeps the session if the server confirms it, otherwise rebuilds it, then
+    // we catch up — the failed message becomes decryptable if it belongs to
+    // the server's current session.
     identityRecheckRef.current = () => {
       if (identityRecheckDone.current) return;
       identityRecheckDone.current = true;
       (async () => {
         try {
-          const { ikPub: peerIk } = await api.keys.getIdentity(conversation.contact_id);
-          const known = await getKnownPeerIk(convId);
-          if (known && known !== peerIk) {
-            await establishSession();   // detects the mismatch → wipe + re-handshake
-            await loadMessages();
-          }
+          await establishSession();
+          await loadMessages();
         } catch { /* offline — ignore */ }
       })();
     };
@@ -257,8 +263,8 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         expires_at:     msg.expiresAt ?? msg.expires_at ?? null,
       };
       const decrypted = await decrypt(normalised);
-      // Dedup: the same message can also come back via loadMessages
-      setMessages(prev => prev.some(m => m.id === decrypted.id) ? prev : [...prev, decrypted]);
+      // Dedup with loadMessages; an error placeholder is upgraded, never the reverse
+      setMessages(prev => upsertMessage(prev, decrypted));
       getSocket()?.emit('message:read', { messageId: msg.id, conversationId: convId });
     });
 
@@ -270,7 +276,12 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') loadMessages();
     });
-    const pollId = setInterval(() => loadMessages(), 8000);
+    // Filet de sécurité seulement : le socket livre les messages en temps réel.
+    // On ne rafraîchit par polling que lorsque le socket est déconnecté, pour
+    // ne pas consommer le quota de requêtes à chaque ouverture de conversation.
+    const pollId = setInterval(() => {
+      if (!getSocket()?.connected) loadMessages();
+    }, 8000);
     // 🔥 countdowns are computed at render time — tick to refresh them
     const tickId = setInterval(() => setTick(t => t + 1), 30000);
 
@@ -350,8 +361,9 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       const ratchetHeader = JSON.stringify(header);
       const expiresIn = TTL_OPTIONS[ttlIndex].value;
       const { id, sentAt, expiresAt } = await api.messages.send(convId, ciphertext, iv, ratchetHeader, expiresIn);
-      // Own messages can never be re-decrypted (sending-chain key) — persist now
-      setPlaintext(convId, id, text, expiresAt).catch(() => {});
+      // Own messages can never be re-decrypted (sending-chain key) — persist
+      // before any reload can look them up, or they'd show as "other device"
+      await setPlaintext(convId, id, text, expiresAt).catch(() => {});
       setMessages(prev => [...prev, {
         id, sender_id: user!.id,
         ciphertext, iv, ratchet_header: ratchetHeader, sent_at: sentAt,

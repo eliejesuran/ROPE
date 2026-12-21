@@ -12,6 +12,7 @@ import type * as CryptoModule       from '../../services/crypto';
 import type * as MessageStoreModule from '../../services/messageStore';
 import type * as SecureFilesModule  from '../../services/secureFiles';
 import type * as SessionModule      from '../../services/session';
+import type * as ApiModule          from '../../services/api';
 import type * as SecureStoreMock    from '../__mocks__/expo-secure-store';
 import type * as FileSystemMock     from '../__mocks__/expo-file-system-legacy';
 
@@ -22,6 +23,7 @@ export interface Device {
   messageStore: typeof MessageStoreModule;
   secureFiles:  typeof SecureFilesModule;
   session:      typeof SessionModule;
+  api:          typeof ApiModule.api;     // client HTTP (utilisé par les tests de bout en bout)
   store:        typeof SecureStoreMock;   // trousseau de CET appareil
   fs:           typeof FileSystemMock;    // disque de CET appareil
 }
@@ -36,6 +38,7 @@ export function createDevice(name: string): Device {
       messageStore: require('../../services/messageStore'),
       secureFiles:  require('../../services/secureFiles'),
       session:      require('../../services/session'),
+      api:          require('../../services/api').api,
       store:        require('../__mocks__/expo-secure-store'),
       fs:           require('../__mocks__/expo-file-system-legacy'),
     };

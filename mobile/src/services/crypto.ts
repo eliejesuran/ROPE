@@ -407,6 +407,16 @@ function withDRLock<T>(convId: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * Même verrou que drEncrypt/drDecrypt, pour les opérations qui remplacent la
+ * session d'une conversation (établissement, reconstruction). Sans lui, un
+ * déchiffrement en cours pourrait réécrire l'ancien état par-dessus le nouveau.
+ * `fn` ne doit pas appeler drEncrypt/drDecrypt (le verrou n'est pas réentrant).
+ */
+export function withConversationLock<T>(convId: string, fn: () => Promise<T>): Promise<T> {
+  return withDRLock(convId, fn);
+}
+
 // KDF_RK: new root key + new chain key from a DH output
 function kdfRK(rk: Uint8Array, dhOut: Uint8Array): { newRK: Uint8Array; newCK: Uint8Array } {
   const out = hkdf(sha256, dhOut, rk, 'ROPE_DR_RK_v1', 64);
@@ -682,6 +692,16 @@ export async function getConversationKey(conversationId: string): Promise<string
 // The contact's IK is pinned when the session is established. If the server
 // later reports a different IK, the contact reinstalled (or changed device):
 // the local ratchet can never re-synchronise and must be torn down.
+
+/**
+ * Vrai si x3dhResponder a échoué parce qu'une clé privée locale référencée par
+ * l'init (OPK ou SPK) n'existe plus : cette init ne pourra JAMAIS être
+ * dérivée sur cet appareil, il faut la remplacer.
+ */
+export function isMissingLocalKeyError(err: unknown): boolean {
+  const msg = (err as Error)?.message ?? '';
+  return /private key missing|no longer available|SPK not found/.test(msg);
+}
 
 // ── Rôle de session (initiateur / répondeur) ─────────────────────────────────
 // Enregistré UNIQUEMENT quand la session est réellement établie (après accord

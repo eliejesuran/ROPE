@@ -119,6 +119,41 @@ describe('régressions de la session fantôme (message « Clé incorrecte »)', 
   });
 });
 
+describe('clés locales manquantes et concurrence', () => {
+  it('une SPK privée perdue côté répondeur : l\'init est retirée et la session se reconstruit', async () => {
+    expect(await ensure(alice, ALICE, BOB)).toBe('initiator');
+    const spkId = server.peekInit(CONV)!.spkId!;
+    await bob.store.deleteItemAsync(`spk_priv_${spkId}`);
+    await bob.store.deleteItemAsync('spk_priv');
+
+    expect(await ensure(bob, BOB, ALICE)).toBe('initiator');
+    expect(await ensure(alice, ALICE, BOB)).toBe('responder');
+    expect(await receive(alice, CONV, await send(bob, CONV, 'ok'))).toBe('ok');
+  });
+
+  it('deux établissements simultanés sur le même appareil donnent une seule session cohérente', async () => {
+    const [r1, r2] = await Promise.all([ensure(alice, ALICE, BOB), ensure(alice, ALICE, BOB)]);
+    expect(r1).toBe('initiator');
+    expect(r2).toBe('initiator');
+    expect((await alice.crypto.getSessionRole(CONV))!.ekPub).toBe(server.peekInit(CONV)!.ekPub);
+
+    expect(await ensure(bob, BOB, ALICE)).toBe('responder');
+    expect(await receive(bob, CONV, await send(alice, CONV, 'Coucou'))).toBe('Coucou');
+  });
+
+  it('un déchiffrement lancé pendant l\'établissement attend la session au lieu d\'échouer', async () => {
+    expect(await ensure(alice, ALICE, BOB)).toBe('initiator');
+    const wire = await send(alice, CONV, 'en vol');
+
+    // Bob reçoit le message alors que l'établissement de sa session est lancé
+    const myIkB = (await bob.crypto.getOrCreateDeviceKeypair()).publicKey;
+    const establishing = bob.session.ensureSession(CONV, BOB, ALICE, myIkB, keysApiFor(server, BOB));
+    const reading = receive(bob, CONV, wire);
+    expect(await establishing).toBe('responder');
+    expect(await reading).toBe('en vol');
+  });
+});
+
 describe('redémarrage et hors ligne', () => {
   it('une session confirmée est reprise après redémarrage, sans nouvelle init', async () => {
     expect(await ensure(alice, ALICE, BOB)).toBe('initiator');

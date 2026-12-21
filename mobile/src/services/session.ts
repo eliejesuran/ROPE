@@ -16,6 +16,8 @@ import {
   getConversationKey,
   hasDRState,
   wipeConversationCrypto,
+  withConversationLock,
+  isMissingLocalKeyError,
 } from './crypto';
 
 export interface X3DHInitRecord {
@@ -63,7 +65,10 @@ export async function ensureSession(
   myIkPub: string,
   keys: KeysApi,
 ): Promise<SessionRoleName> {
-  return establish(convId, selfId, peerId, myIkPub, keys, 1);
+  // Sérialisé avec drEncrypt/drDecrypt de la même conversation : deux
+  // établissements concurrents (ouverture + revérification) ou un déchiffrement
+  // pendant une reconstruction corrompraient l'état du ratchet.
+  return withConversationLock(convId, () => establish(convId, selfId, peerId, myIkPub, keys, 1));
 }
 
 async function establish(
@@ -101,9 +106,11 @@ async function establish(
       await x3dhResponder(convId, serverInit);
       return 'responder';
     } catch (err) {
-      if (!/private key missing/.test(errorMessage(err))) throw err;
-      // Init irrécupérable : l'OPK privée n'existe plus sur cet appareil.
-      // On la retire pour que le pair reconstruise, puis on initie nous-mêmes.
+      if (!isMissingLocalKeyError(err)) throw err;
+      // Init irrécupérable : l'OPK ou la SPK qu'elle référence n'existe plus
+      // sur cet appareil (réinstallation, compte reconnecté, init posée sur un
+      // ancien bundle). On la retire pour que le pair reconstruise, puis on
+      // initie nous-mêmes.
       await keys.deleteX3DHInit(convId);
     }
   } else if (serverInit) {
