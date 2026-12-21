@@ -56,7 +56,7 @@ Dernière mise à jour : 2025
 
 | Sous-traitant | Pays | Rôle | Garanties |
 |---|---|---|---|
-| UpCloud Oy | 🇫🇮 UE (Helsinki) | Hébergement serveur et base de données | DPA intégré aux CGU d'UpCloud, ISO 27001, sous-traitants = filiales à 100 % |
+| UpCloud Oy (Finlande) | 🇩🇪 UE (serveur à Francfort, Allemagne) | Hébergement serveur et base de données | DPA intégré aux CGU d'UpCloud, ISO 27001, sous-traitants = filiales à 100 % |
 | Infobip | ⚠️ à vérifier (siège au Royaume-Uni, opérations en Croatie) | Envoi SMS OTP (Sprint 2) | DPA et garanties de transfert à vérifier |
 | Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, aucun contenu) | À vérifier : Data Privacy Framework ou clauses contractuelles types |
 

@@ -1,10 +1,10 @@
 #cloud-config
-# ROPE — initialisation du serveur (UpCloud, Helsinki, Ubuntu 24.04 ou 26.04).
+# ROPE — initialisation du serveur (UpCloud, Francfort, Ubuntu 24.04 ou 26.04).
 #
 # Dans le panneau UpCloud :
 #   1. Account > Initialization scripts : créer un script et y coller ce
 #      fichier en entier (il commence par « #cloud-config »).
-#   2. Créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle
+#   2. Créer le serveur : zone Francfort (DE-FRA1), modèle
 #      « Ubuntu Server 26.04 LTS » (ou 24.04), votre clé SSH, service de métadonnées
 #      activé (obligatoire pour les modèles cloud-init), et choisir le script
 #      d'initialisation créé à l'étape 1.

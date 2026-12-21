@@ -1,4 +1,4 @@
-# ROPE — production (serveur UpCloud, Helsinki).
+# ROPE — production (serveur UpCloud, Francfort).
 #
 # Lancement, sur le serveur, depuis la racine du dépôt :
 #   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build

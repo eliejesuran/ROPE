@@ -208,7 +208,7 @@ En production, le backend **refuse de démarrer** si la configuration est danger
 - Numéro hashé HMAC-SHA256 + pepper (jamais stocké en clair)
 - `DELETE /api/account` : `phone_hash` → `DELETED_<id>`, ciphertext effacé
 - Logs : UUID seulement, jamais de PII
-- Hébergement cible : UpCloud Oy, Helsinki (Finlande, UE), entreprise finlandaise certifiée ISO 27001
+- Hébergement : UpCloud Oy (entreprise finlandaise, ISO 27001), serveur à Francfort (Allemagne, UE, zone DE-FRA1)
 
 ---
 
@@ -327,21 +327,22 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | OTP tiré par `crypto.randomInt` (au lieu de `Math.random`) | ✅ | `controllers/authController.js` |
 | Image de prod, compose de prod, Caddyfile, modèle `.env.production` | ✅ | `backend/Dockerfile.prod`, `docker-compose.prod.yml`, `Caddyfile` |
 | Initialisation du VPS (pare-feu, SSH, fail2ban, journaux 30 j) | ✅ | `deploy/cloud-init.yml` |
-| Serveur, domaine, Infobip, comptes stores, DPA | ⏳ comptes à créer | — |
+| Serveur UpCloud créé (Francfort, DE-FRA1, 1 vCPU / 1 Go, Ubuntu 26.04), initialisé par le script | ✅ 21/12 | `deploy/cloud-init.yml` |
+| Infobip, comptes stores, DPA | ⏳ comptes à créer | — |
 | URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
 | CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
-| Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ⏳ à acheter (registrar européen) | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
+| Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ✅ acheté chez Infomaniak ; DNS `@`, `www`, `api` à pointer vers le serveur | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
 | Sauvegardes chiffrées + restauration testée | ⏳ | — |
 
 ### Infrastructure 100% Union Européenne
 
 | Tâche | Service EU | Notes |
 |---|---|---|
-| VPS backend | **UpCloud** (Helsinki : FI-HEL1 ou FI-HEL2) | 1 vCPU / 1 Go suffit pour les tests (1 Go de swap ajouté par `cloud-init.yml`), 2 vCPU / 4 Go à l'ouverture au public. Ubuntu Server 26.04 ou 24.04 LTS (script testé sur les deux). Entreprise finlandaise, ISO 27001 |
+| VPS backend | **UpCloud** (Francfort : DE-FRA1) | 1 vCPU / 1 Go suffit pour les tests (1 Go de swap ajouté par `cloud-init.yml`), 2 vCPU / 4 Go à l'ouverture au public. Ubuntu Server 26.04 ou 24.04 LTS (script testé sur les deux). Entreprise finlandaise, ISO 27001 |
 | Base de données | Self-hosted sur le même VPS (choix actuel, `docker-compose.prod.yml`) | Réseau Docker interne, aucun port publié |
 | Redis | Self-hosted sur le VPS (container Docker) | Rate-limit OTP seulement, rien à persister |
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
-| Domaine | **Gandi.net** (FR) ou OVH | Évite Namecheap/GoDaddy (US) |
+| Domaine | **Infomaniak** (Suisse, pays reconnu adéquat par l'UE) | Registrar et DNS ; le MX pointe vers la messagerie Infomaniak (adresses `support@`, `privacy@`) |
 | SMS OTP | **Infobip** (déjà intégré) ou un fournisseur européen | Lieu de traitement à fixer par le DPA (entité principale au Royaume-Uni) |
 | Push notifications | **Expo Push Service** (intermédiaire US) | Seul le token opaque transite, pas de contenu |
 | Object storage (futures pièces jointes) | **UpCloud Managed Object Storage** (région EU) | Compatible S3 |
@@ -362,7 +363,7 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 
 ### Mise en ligne, pas à pas
 
-1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle **Ubuntu Server 26.04 LTS** (ou 24.04), 1 vCPU / 1 Go pour les tests, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
+1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Francfort (DE-FRA1), modèle **Ubuntu Server 26.04 LTS** (ou 24.04), 1 vCPU / 1 Go pour les tests, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
 2. **DNS** — enregistrements A (et AAAA) `ropeapp.eu`, `www.ropeapp.eu`, `api.ropeapp.eu` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
 3. **Code** — sur le serveur : `git clone https://github.com/eliejesuran/ROPE.git` (dépôt public : pas de clé de déploiement. S'il devient privé : clé de déploiement en lecture seule, *Settings → Deploy keys*).
 4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : depuis le Mac, `rsync -av dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/`.
