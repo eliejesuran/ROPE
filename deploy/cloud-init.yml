@@ -36,6 +36,7 @@ packages:
   - ufw
   - fail2ban
   - unattended-upgrades
+  - age   # chiffrement des sauvegardes (deploy/backup.sh)
 
 write_files:
   # Rétention des journaux : 30 jours (promesse de la politique de

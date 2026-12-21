@@ -1,0 +1,12 @@
+# ROPE — une sauvegarde chaque nuit, rattrapée au démarrage si le serveur
+# était éteint à l'heure prévue.
+[Unit]
+Description=ROPE - sauvegarde chiffrée chaque nuit
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
