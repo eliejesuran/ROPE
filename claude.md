@@ -193,7 +193,7 @@ Format ciphertext : `base64(cipher_bytes ‖ 16-byte GCM auth tag)` — compatib
 | `REDIS_URL` | `redis://localhost:6379` | `redis://redis:6379` (interne) | Rate-limit OTP |
 | `INFOBIP_BASE_URL` | *(vide)* | URL personnelle Infobip, en `https://` | SMS OTP |
 | `INFOBIP_API_KEY` | *(vide)* | clé API Infobip | SMS OTP |
-| `ALLOWED_ORIGINS` | *(vide → `*`)* | `https://rope.app` | CORS de l'API et de socket.io (navigateurs seulement) |
+| `ALLOWED_ORIGINS` | *(vide → `*`)* | `https://ropeapp.eu` | CORS de l'API et de socket.io (navigateurs seulement) |
 | `TRUST_PROXY` | *(vide)* | `1` (Caddy) | `req.ip` = IP du client ; sans lui, rate-limit partagé par tous |
 | `REVIEW_ACCOUNTS` | *(vide)* | `+numéro:code,...` le temps de la revue, puis vide | Code fixe pour les comptes de revue Apple/Google, sans SMS |
 | `PORT` | `3000` | `3000` (derrière Caddy) | Port HTTP |
@@ -330,7 +330,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Serveur, domaine, Infobip, comptes stores, DPA | ⏳ comptes à créer | — |
 | URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
 | CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
-| Nom de domaine : **`rope.app` est déjà pris** (un autre site « Rope » y répond) | ⏳ à choisir | remplacer `rope.app` dans `mobile/eas.json`, `.env.production`, `dossier-soumission/` |
+| Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ⏳ à acheter (registrar européen) | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
 | Sauvegardes chiffrées + restauration testée | ⏳ | — |
 
 ### Infrastructure 100% Union Européenne
@@ -363,7 +363,7 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 ### Mise en ligne, pas à pas
 
 1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle **Ubuntu Server 24.04 LTS**, 2 vCPU / 4 Go, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
-2. **DNS** — enregistrements A (et AAAA) `rope.app`, `www.rope.app`, `api.rope.app` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
+2. **DNS** — enregistrements A (et AAAA) `ropeapp.eu`, `www.ropeapp.eu`, `api.ropeapp.eu` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
 3. **Code** — sur le serveur : `git clone https://github.com/eliejesuran/ROPE.git` (dépôt public : pas de clé de déploiement. S'il devient privé : clé de déploiement en lecture seule, *Settings → Deploy keys*).
 4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : depuis le Mac, `rsync -av dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/`.
 5. **Secrets** — `cp .env.production.example .env.production && chmod 600 .env.production`, remplir (`openssl rand -hex 32` pour chaque secret).
@@ -371,7 +371,7 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
    ```bash
    docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
    docker compose --env-file .env.production -f docker-compose.prod.yml logs -f backend   # « Démarrage refusé » = config à corriger
-   curl https://api.rope.app/health
+   curl https://api.ropeapp.eu/health
    ```
 7. **Mettre à jour** : `git pull`, puis la même commande `up -d --build`.
 
