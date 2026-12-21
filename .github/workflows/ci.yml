@@ -1,0 +1,77 @@
+# Tests automatiques à chaque push sur main et à chaque pull request.
+# Backend : suite Jest contre un vrai PostgreSQL et un vrai Redis.
+# Mobile  : contrôle des types (tsc) et suite Jest (crypto, stockage, config).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Jest, PostgreSQL, Redis)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      # Mêmes identifiants que backend/src/__tests__/env.setup.js : base de
+      # test jetable, rien de secret.
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: rope_user
+          POSTGRES_PASSWORD: devpassword_changeme
+          POSTGRES_DB: rope_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rope_user -d rope_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  mobile:
+    name: Mobile (TypeScript, Jest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - name: Contrôle des types
+        run: npx tsc --noEmit
+      - name: Tests
+        run: npx jest
