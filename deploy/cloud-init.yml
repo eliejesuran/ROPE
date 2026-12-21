@@ -1,18 +1,18 @@
 #cloud-config
-# ROPE — initialisation du serveur (UpCloud, Helsinki, Ubuntu 24.04).
+# ROPE — initialisation du serveur (UpCloud, Helsinki, Ubuntu 24.04 ou 26.04).
 #
 # Dans le panneau UpCloud :
 #   1. Account > Initialization scripts : créer un script et y coller ce
 #      fichier en entier (il commence par « #cloud-config »).
 #   2. Créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle
-#      « Ubuntu Server 24.04 LTS », votre clé SSH, service de métadonnées
+#      « Ubuntu Server 26.04 LTS » (ou 24.04), votre clé SSH, service de métadonnées
 #      activé (obligatoire pour les modèles cloud-init), et choisir le script
 #      d'initialisation créé à l'étape 1.
 # La clé SSH est recopiée pour l'utilisateur « rope », qu'elle ait été
 # installée pour root ou pour l'utilisateur par défaut de l'image (ubuntu).
 # Sans clé, le durcissement SSH est sauté, pour ne pas vous enfermer dehors.
 # Le script ne dépend pas de l'hébergeur : il marche sur tout Ubuntu 24.04
-# avec cloud-init.
+# ou 26.04 avec cloud-init.
 #
 # Résultat, après 3 à 5 minutes :
 #   - Docker et Docker Compose, git
@@ -20,6 +20,7 @@
 #   - SSH par clé uniquement, connexion root interdite
 #   - fail2ban : bannissement après 5 échecs SSH en 10 minutes
 #   - mises à jour de sécurité automatiques
+#   - 1 Go de swap (si le serveur n'en a pas déjà)
 #   - journaux (dont ceux des conteneurs) conservés 30 jours maximum
 #   - utilisateur « rope » (groupes docker et sudo) pour déployer
 #
@@ -113,7 +114,17 @@ write_files:
       ufw allow 443/udp
       ufw --force enable
 
-      # 4. Services
+      # 4. Swap de 1 Go : filet de sécurité pour les petits serveurs (1 Go de
+      #    RAM), surtout pendant la construction de l'image du backend.
+      if [ -z "$(swapon --show --noheadings)" ] && [ ! -e /swapfile ]; then
+        fallocate -l 1G /swapfile
+        chmod 600 /swapfile
+        mkswap /swapfile
+        swapon /swapfile
+        echo '/swapfile none swap sw 0 0' >> /etc/fstab
+      fi
+
+      # 5. Services
       systemctl restart systemd-journald
       systemctl enable --now docker
       systemctl enable fail2ban

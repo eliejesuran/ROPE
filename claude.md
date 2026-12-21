@@ -337,7 +337,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 
 | Tâche | Service EU | Notes |
 |---|---|---|
-| VPS backend | **UpCloud** (Helsinki : FI-HEL1 ou FI-HEL2) | 2 vCPU / 4 Go, modèle Ubuntu Server 24.04 LTS. Entreprise finlandaise, ISO 27001 |
+| VPS backend | **UpCloud** (Helsinki : FI-HEL1 ou FI-HEL2) | 1 vCPU / 1 Go suffit pour les tests (1 Go de swap ajouté par `cloud-init.yml`), 2 vCPU / 4 Go à l'ouverture au public. Ubuntu Server 26.04 ou 24.04 LTS (script testé sur les deux). Entreprise finlandaise, ISO 27001 |
 | Base de données | Self-hosted sur le même VPS (choix actuel, `docker-compose.prod.yml`) | Réseau Docker interne, aucun port publié |
 | Redis | Self-hosted sur le VPS (container Docker) | Rate-limit OTP seulement, rien à persister |
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
@@ -356,13 +356,13 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | `Caddyfile` | HTTPS auto (Let's Encrypt) : `API_DOMAIN` → backend (WebSocket inclus), `SITE_DOMAIN` → site vitrine et pages légales. Aucun journal d'accès. |
 | `backend/Dockerfile.prod` | Node 24, dépendances de prod seules, utilisateur `node`, code en lecture seule, healthcheck |
 | `.env.production.example` | Modèle des secrets. La copie `.env.production` n'existe que sur le serveur (ignorée par Git). |
-| `deploy/cloud-init.yml` | Initialisation du VPS : Docker, pare-feu 22/80/443, SSH par clé, root interdit, fail2ban, mises à jour auto, journaux 30 jours, utilisateur `rope` |
+| `deploy/cloud-init.yml` | Initialisation du VPS : Docker, pare-feu 22/80/443, SSH par clé, root interdit, fail2ban, mises à jour auto, swap 1 Go, journaux 30 jours, utilisateur `rope` |
 
 Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.localhost`, `SITE_DOMAIN=localhost`, `LOG_DRIVER=json-file` (journald n'existe pas sous Docker Desktop), projet `-p rope-smoke`.
 
 ### Mise en ligne, pas à pas
 
-1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle **Ubuntu Server 24.04 LTS**, 2 vCPU / 4 Go, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
+1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle **Ubuntu Server 26.04 LTS** (ou 24.04), 1 vCPU / 1 Go pour les tests, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
 2. **DNS** — enregistrements A (et AAAA) `ropeapp.eu`, `www.ropeapp.eu`, `api.ropeapp.eu` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
 3. **Code** — sur le serveur : `git clone https://github.com/eliejesuran/ROPE.git` (dépôt public : pas de clé de déploiement. S'il devient privé : clé de déploiement en lecture seule, *Settings → Deploy keys*).
 4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : depuis le Mac, `rsync -av dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/`.
