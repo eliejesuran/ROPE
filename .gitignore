@@ -20,3 +20,6 @@ dist/
 **/.DS_Store
 *.log
 rope-app/
+
+# Dossier de soumission aux stores : hors du dépôt public (données personnelles, frais, textes en cours)
+dossier-soumission/
