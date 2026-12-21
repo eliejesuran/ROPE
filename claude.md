@@ -110,10 +110,11 @@ services/
   websocket.js              — socket.io, auth par JWT, online tracking Map<userId,Set<socketId>>
   redis.js                  — rate-limit OTP (5 req/10 min par numéro)
   push.js                   — expo-server-sdk, sendPushNotifications()
-  cron.js                   — node-cron, purge messages expirés toutes les minutes
+  cron.js                   — node-cron, purge messages expirés (chaque minute) et codes SMS expirés (toutes les 10 min)
 __tests__/
   auth.test.js              — OTP flow + rate-limit + parcours sans bypass + comptes de revue
   config.unit.test.js       — 21 tests (vérification de la configuration de production)
+  cron.test.js              — 4 tests (purge des messages éphémères et des codes SMS expirés)
   contacts.test.js          — 11 tests
   messages.test.js          — 21 tests (+ éphémères)
   account.test.js           — 12 tests (+ export RGPD)
@@ -339,6 +340,9 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
 | Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ✅ acheté chez Infomaniak ; DNS A `@`, `www`, `api` → serveur (21/12) | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
 | Sauvegardes chiffrées chaque nuit (age, clé privée hors du serveur, 14 jours) + exercice de restauration. Testées sur Ubuntu 26.04 contre une copie de la pile de prod (empreintes des tables identiques après restauration, échecs sans fichier partiel ni base abîmée) | ✅ scripts 21/12 · ⏳ à installer sur le serveur (« Sauvegardes ») | `deploy/backup.sh`, `deploy/restore.sh`, `deploy/verify-backup.sh`, `deploy/rope-backup.{service,timer}` |
+| Lecture des signalements (règle 1.2 d'Apple) : liste, alerte au-delà de 24 h, `traiter <id>` | ✅ 21/12 · à lancer chaque jour | `deploy/reports.sh` |
+| Codes SMS expirés effacés (toutes les 10 min) : la politique de confidentialité l'annonce | ✅ 21/12 | `backend/src/services/cron.js` |
+| Chiffrement déclaré à Apple (`ITSAppUsesNonExemptEncryption: true`, déclaration ANSSI pour la France), iPad désactivé (`supportsTablet: false`) | ✅ 21/12 | `mobile/app.json`, `dossier-soumission/04`, section D |
 
 ### Infrastructure 100% Union Européenne
 
@@ -367,6 +371,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | `deploy/backup.sh` + `rope-backup.{service,timer}` | Sauvegarde chiffrée de la base et de `.env.production`, chaque nuit vers 3 h 30, conservation 14 jours (`~/backups`) |
 | `deploy/verify-backup.sh` | Exercice de restauration sur le Mac, dans une base jetable : ne touche pas à la production |
 | `deploy/restore.sh` | Restauration en production (écrase la base, `--ecraser-la-base` obligatoire), en une transaction |
+| `deploy/reports.sh` | Signalements : `ssh -i ~/.ssh/rope_upcloud rope@<IP> ROPE/deploy/reports.sh` (à traiter), `… tous`, `… traiter <id>` |
 
 Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.localhost`, `SITE_DOMAIN=localhost`, `LOG_DRIVER=json-file` (journald n'existe pas sous Docker Desktop), projet `-p rope-smoke`.
 
