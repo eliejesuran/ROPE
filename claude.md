@@ -328,7 +328,9 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Image de prod, compose de prod, Caddyfile, modèle `.env.production` | ✅ | `backend/Dockerfile.prod`, `docker-compose.prod.yml`, `Caddyfile` |
 | Initialisation du VPS (pare-feu, SSH, fail2ban, journaux 30 j) | ✅ | `deploy/cloud-init.yml` |
 | Serveur, domaine, Infobip, comptes stores, DPA | ⏳ comptes à créer | — |
-| URL d'API dans les builds EAS, CI GitHub Actions | ⏳ | `mobile/eas.json`, `.github/` |
+| URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
+| CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
+| Nom de domaine : **`rope.app` est déjà pris** (un autre site « Rope » y répond) | ⏳ à choisir | remplacer `rope.app` dans `mobile/eas.json`, `.env.production`, `dossier-soumission/` |
 | Sauvegardes chiffrées + restauration testée | ⏳ | — |
 
 ### Infrastructure 100% Union Européenne
@@ -362,7 +364,7 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 
 1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Helsinki (FI-HEL1 ou FI-HEL2), modèle **Ubuntu Server 24.04 LTS**, 2 vCPU / 4 Go, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
 2. **DNS** — enregistrements A (et AAAA) `rope.app`, `www.rope.app`, `api.rope.app` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
-3. **Code** — sur le serveur : `git clone` du dépôt (clé de déploiement GitHub en lecture seule si le dépôt est privé : `ssh-keygen -t ed25519`, puis la clé publique dans *Settings → Deploy keys*).
+3. **Code** — sur le serveur : `git clone https://github.com/eliejesuran/ROPE.git` (dépôt public : pas de clé de déploiement. S'il devient privé : clé de déploiement en lecture seule, *Settings → Deploy keys*).
 4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : depuis le Mac, `rsync -av dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/`.
 5. **Secrets** — `cp .env.production.example .env.production && chmod 600 .env.production`, remplir (`openssl rand -hex 32` pour chaque secret).
 6. **Lancer** :
@@ -404,8 +406,7 @@ eas submit --platform android
 "extra": { "eas": { "projectId": "<votre-expo-project-id>" } }
 ```
 
-**Variables à configurer dans EAS Secrets (`eas secret:create`) :**
-- `EXPO_PUBLIC_API_URL` → `https://api.rope.app`
+**URL de l'API** : dans `mobile/eas.json`, profils `preview` et `production` (`EXPO_PUBLIC_API_URL`, pas un secret : elle finit dans l'app). `ROPE_RELEASE=1` y active le garde-fou de `mobile/app.config.js` : un build de distribution sans URL https est refusé avant l'envoi. Le profil `development` garde `mobile/.env` (backend local). `preview` produit un APK Android installable directement.
 
 ### Checklist sécurité avant mise en ligne
 
