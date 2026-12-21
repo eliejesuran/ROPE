@@ -26,7 +26,7 @@ function prodEnv(overrides = {}) {
     OTP_BYPASS_ENABLED: 'false',
     INFOBIP_BASE_URL: 'https://example.api.infobip.com',
     INFOBIP_API_KEY: 'key',
-    ALLOWED_ORIGINS: 'https://rope.app',
+    ALLOWED_ORIGINS: 'https://ropeapp.eu',
     TRUST_PROXY: '1',
     ...overrides,
   };
@@ -70,7 +70,7 @@ describe('checkEnv — production', () => {
   it('exige des origines https sans joker', () => {
     expect(checkEnv(prodEnv({ ALLOWED_ORIGINS: '' })).errors.join()).toMatch(/ALLOWED_ORIGINS manquant/);
     expect(checkEnv(prodEnv({ ALLOWED_ORIGINS: '*' })).errors.join()).toMatch(/ALLOWED_ORIGINS/);
-    expect(checkEnv(prodEnv({ ALLOWED_ORIGINS: 'http://rope.app' })).errors.join()).toMatch(/ALLOWED_ORIGINS/);
+    expect(checkEnv(prodEnv({ ALLOWED_ORIGINS: 'http://ropeapp.eu' })).errors.join()).toMatch(/ALLOWED_ORIGINS/);
   });
 
   it('exige TRUST_PROXY', () => {
@@ -147,8 +147,8 @@ describe('parseReviewAccounts / reviewCodeFor', () => {
 describe('allowedOrigins / trustProxy / databaseSsl', () => {
   it('origines : * par défaut, sinon liste nettoyée', () => {
     expect(allowedOrigins({})).toBe('*');
-    expect(allowedOrigins({ ALLOWED_ORIGINS: 'https://rope.app, https://www.rope.app' }))
-      .toEqual(['https://rope.app', 'https://www.rope.app']);
+    expect(allowedOrigins({ ALLOWED_ORIGINS: 'https://ropeapp.eu, https://www.ropeapp.eu' }))
+      .toEqual(['https://ropeapp.eu', 'https://www.ropeapp.eu']);
   });
 
   it('proxy : nombre de sauts, valeur Express, ou rien', () => {

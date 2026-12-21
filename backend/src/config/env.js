@@ -133,7 +133,7 @@ function checkEnv(env = process.env) {
 
   const origins = allowedOrigins(env);
   if (origins === '*') {
-    errors.push('ALLOWED_ORIGINS manquant (ex. https://rope.app)');
+    errors.push('ALLOWED_ORIGINS manquant (ex. https://ropeapp.eu)');
   } else if (origins.some((o) => !/^https:\/\/[^*\s]+$/.test(o))) {
     errors.push('ALLOWED_ORIGINS : uniquement des origines https://, sans joker');
   }

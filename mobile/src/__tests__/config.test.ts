@@ -17,7 +17,7 @@ describe('resolveApiUrl — développement', () => {
 
 describe('resolveApiUrl — build de distribution', () => {
   it('accepte une URL https et retire la barre finale', () => {
-    expect(resolveApiUrl('https://api.rope.app/', false)).toBe('https://api.rope.app');
+    expect(resolveApiUrl('https://api.ropeapp.eu/', false)).toBe('https://api.ropeapp.eu');
   });
 
   it('refuse une URL absente', () => {
@@ -25,8 +25,8 @@ describe('resolveApiUrl — build de distribution', () => {
   });
 
   it('refuse http (données en clair) et localhost implicite', () => {
-    expect(() => resolveApiUrl('http://api.rope.app', false)).toThrow(/https/);
-    expect(() => resolveApiUrl('api.rope.app', false)).toThrow(/https/);
+    expect(() => resolveApiUrl('http://api.ropeapp.eu', false)).toThrow(/https/);
+    expect(() => resolveApiUrl('api.ropeapp.eu', false)).toThrow(/https/);
   });
 });
 
@@ -48,7 +48,7 @@ describe('app.config.js — garde-fou de build', () => {
 
   it('laisse passer un build de distribution en https', () => {
     process.env.ROPE_RELEASE = '1';
-    process.env.EXPO_PUBLIC_API_URL = 'https://api.rope.app';
+    process.env.EXPO_PUBLIC_API_URL = 'https://api.ropeapp.eu';
     expect(appConfig({ config: base })).toEqual(base);
   });
 

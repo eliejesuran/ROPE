@@ -13,14 +13,14 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://api.rope.app",
+        "EXPO_PUBLIC_API_URL": "https://api.ropeapp.eu",
         "ROPE_RELEASE": "1"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://api.rope.app",
+        "EXPO_PUBLIC_API_URL": "https://api.ropeapp.eu",
         "ROPE_RELEASE": "1"
       }
     }
