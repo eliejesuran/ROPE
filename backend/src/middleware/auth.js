@@ -1,14 +1,28 @@
 const jwt = require('jsonwebtoken');
+const logger = require('../services/logger');
+const { isSuspended, SUSPENDED_TOKEN_MESSAGE } = require('../services/suspension');
 
-exports.authenticate = (req, res, next) => {
+exports.authenticate = async (req, res, next) => {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'Authentication required' });
 
+  let decoded;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.userId = decoded.sub;
-    next();
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
   } catch {
-    res.status(401).json({ error: 'Invalid or expired token' });
+    return res.status(401).json({ error: 'Invalid or expired token' });
   }
+
+  // Un jeton valide ne suffit pas : le compte a pu être suspendu depuis.
+  try {
+    if (await isSuspended(decoded.sub)) {
+      return res.status(401).json({ error: SUSPENDED_TOKEN_MESSAGE });
+    }
+  } catch (err) {
+    logger.error('authenticate: suspension check failed', { error: err.message });
+    return res.status(500).json({ error: 'Authentication failed' });
+  }
+
+  req.userId = decoded.sub;
+  next();
 };

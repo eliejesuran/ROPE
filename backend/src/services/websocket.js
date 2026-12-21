@@ -2,6 +2,7 @@ const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const logger = require('./logger');
 const { allowedOrigins } = require('../config/env');
+const { isSuspended } = require('./suspension');
 
 let io;
 const onlineUsers = new Map(); // userId → Set of socketIds
@@ -25,13 +26,26 @@ function initWebSocket(server) {
     const token = socket.handshake.auth?.token;
     if (!token) return next(new Error('Authentication required'));
 
+    let decoded;
     try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      socket.userId = decoded.sub;
-      next();
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
     } catch {
-      next(new Error('Invalid token'));
+      return next(new Error('Invalid token'));
     }
+
+    // Compte suspendu : même réponse qu'un jeton invalide, pour que l'app
+    // ferme la session (authContext.tsx) ; à la reconnexion, l'écran de
+    // connexion affiche le motif renvoyé par verify-otp.
+    isSuspended(decoded.sub)
+      .then((suspended) => {
+        if (suspended) return next(new Error('Invalid token'));
+        socket.userId = decoded.sub;
+        next();
+      })
+      .catch((err) => {
+        logger.error('WebSocket: suspension check failed', { error: err.message });
+        next(new Error('Server error'));
+      });
   });
 
   io.on('connection', (socket) => {

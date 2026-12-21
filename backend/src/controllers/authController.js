@@ -7,6 +7,9 @@ const { getRedis } = require('../services/redis');
 const smsService = require('../services/sms');
 const logger = require('../services/logger');
 const { reviewCodeFor } = require('../config/env');
+const {
+  isSuspended, isPhoneSuspended, SUSPENDED_LOGIN_MESSAGE, SUSPENDED_TOKEN_MESSAGE,
+} = require('../services/suspension');
 
 // Normalise phone to E.164 format (basic validation)
 function normalisePhone(phone) {
@@ -44,6 +47,11 @@ exports.requestOtp = async (req, res) => {
 
     const normalisedPhone = normalisePhone(phone);
     const phoneHash = deterministicPhoneHash(normalisedPhone, process.env.SERVER_PEPPER);
+
+    // Compte suspendu : aucun code, aucun SMS
+    if (await isPhoneSuspended(phoneHash)) {
+      return res.status(403).json({ error: SUSPENDED_LOGIN_MESSAGE });
+    }
 
     // Rate limit: 5 OTP requests per phone per 10 minutes (fail-open if Redis unavailable)
     try {
@@ -107,6 +115,11 @@ exports.verifyOtp = async (req, res) => {
     const normalisedPhone = normalisePhone(phone);
     // Deterministic hash: the same phone always maps to the same record
     const phoneHash = deterministicPhoneHash(normalisedPhone, process.env.SERVER_PEPPER);
+
+    // Un code obtenu avant la suspension ne doit pas ouvrir de session
+    if (await isPhoneSuspended(phoneHash)) {
+      return res.status(403).json({ error: SUSPENDED_LOGIN_MESSAGE });
+    }
 
     // Only THIS phone's codes. Sans le filtre, la requête ramenait les 10 OTP
     // les plus récents de toute la base : dix demandes d'autres numéros
@@ -184,6 +197,10 @@ exports.refresh = async (req, res) => {
     if (!token) return res.status(401).json({ error: 'No token provided' });
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    // Pas de nouveau jeton pour un compte suspendu
+    if (await isSuspended(decoded.sub)) {
+      return res.status(401).json({ error: SUSPENDED_TOKEN_MESSAGE });
+    }
     const newToken = signToken(decoded.sub);
 
     res.json({ token: newToken });

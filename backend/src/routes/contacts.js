@@ -29,7 +29,7 @@ router.post('/find', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT id, phone_last4, display_name, public_key
        FROM users
-       WHERE phone_hash = $1 AND deleted_at IS NULL AND id != $2`,
+       WHERE phone_hash = $1 AND deleted_at IS NULL AND suspended_at IS NULL AND id != $2`,
       [searchHash, req.userId]
     );
 

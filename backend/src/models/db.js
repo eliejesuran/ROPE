@@ -100,6 +100,10 @@ const SCHEMA = `
   -- used, otherwise a rotation between init and consumption breaks the session
   ALTER TABLE x3dh_sessions ADD COLUMN IF NOT EXISTS spk_id INTEGER;
 
+  -- Suspension d'un compte abusif, décidée après signalement (deploy/reports.sh).
+  -- NULL = compte actif. Voir services/suspension.js.
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
+
   -- Push notification tokens (Sprint 3)
   CREATE TABLE IF NOT EXISTS device_tokens (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
