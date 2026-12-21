@@ -328,10 +328,16 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Image de prod, compose de prod, Caddyfile, modèle `.env.production` | ✅ | `backend/Dockerfile.prod`, `docker-compose.prod.yml`, `Caddyfile` |
 | Initialisation du VPS (pare-feu, SSH, fail2ban, journaux 30 j) | ✅ | `deploy/cloud-init.yml` |
 | Serveur UpCloud créé (Francfort, DE-FRA1, 1 vCPU / 1 Go, Ubuntu 26.04), initialisé par le script | ✅ 21/12 | `deploy/cloud-init.yml` |
-| Infobip, comptes stores, DPA | ⏳ comptes à créer | — |
+| **En ligne** : API `https://api.ropeapp.eu` et site `https://ropeapp.eu` (pages légales comprises), certificats Let's Encrypt obtenus par Caddy | ✅ 21/12 | `docker-compose.prod.yml`, `Caddyfile` |
+| Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` peuvent se connecter, aucun SMS envoyé (voir « Test fermé » plus bas) | ✅ 21/12 | `.env.production` (serveur) |
+| Dépendances mobiles alignées sur Expo SDK 54 avant le premier build natif (expo-doctor 18/18) | ✅ 21/12 | `mobile/package.json` |
+| Apple Developer Program | ✅ | — |
+| Distribution iOS interne sur 2 iPhone, sans TestFlight (voir « Étapes mobile ») | ⏳ en cours 21/12 | `mobile/eas.json` (profil `preview`) |
+| Infobip : compte d'essai créé (15 SMS, envoyés seulement aux numéros vérifiés). Reste l'offre payante, les pays autorisés et le DPA | ⏳ | `backend/src/services/sms.js` |
+| Google Play Console | ⏳ compte à créer | — |
 | URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
 | CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
-| Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ✅ acheté chez Infomaniak ; DNS `@`, `www`, `api` à pointer vers le serveur | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
+| Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ✅ acheté chez Infomaniak ; DNS A `@`, `www`, `api` → serveur (21/12) | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
 | Sauvegardes chiffrées + restauration testée | ⏳ | — |
 
 ### Infrastructure 100% Union Européenne
@@ -363,11 +369,20 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 
 ### Mise en ligne, pas à pas
 
-1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Francfort (DE-FRA1), modèle **Ubuntu Server 26.04 LTS** (ou 24.04), 1 vCPU / 1 Go pour les tests, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh rope@<IP>` (root est désactivé). Suivi : `sudo cloud-init status --wait --long`.
-2. **DNS** — enregistrements A (et AAAA) `ropeapp.eu`, `www.ropeapp.eu`, `api.ropeapp.eu` → IP du serveur. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé.
+1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Francfort (DE-FRA1), modèle **Ubuntu Server 26.04 LTS** (ou 24.04), 1 vCPU / 1 Go pour les tests, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh -i ~/.ssh/rope_upcloud rope@<IP>` (root est désactivé ; la clé du Mac s'appelle `rope_upcloud`, pas `id_ed25519`, d'où le `-i`). Suivi : `sudo cloud-init status --wait --long`.
+2. **DNS** (zone Infomaniak) — **modifier** les A existants de `ropeapp.eu` et `www` (page de parking d'Infomaniak), **ajouter** `api` ; tous → IP du serveur. Ne pas toucher au MX. AAAA seulement une fois le HTTPS vérifié. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé. Un résolveur qui a cherché un nom avant sa création garde la réponse « n'existe pas » jusqu'à 1 h (TTL négatif de la zone) : attendre, ou tester sans lui avec `curl --resolve api.ropeapp.eu:443:<IP> https://api.ropeapp.eu/health`.
 3. **Code** — sur le serveur : `git clone https://github.com/eliejesuran/ROPE.git` (dépôt public : pas de clé de déploiement. S'il devient privé : clé de déploiement en lecture seule, *Settings → Deploy keys*).
-4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : depuis le Mac, `rsync -av dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/`.
-5. **Secrets** — `cp .env.production.example .env.production && chmod 600 .env.production`, remplir (`openssl rand -hex 32` pour chaque secret).
+4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git. Depuis le Mac (les notes internes `LISEZMOI.md` et `Caddyfile.exemple` restent hors du site, sinon elles seraient publiques) :
+   ```bash
+   ssh -i ~/.ssh/rope_upcloud rope@<IP> mkdir -p ROPE/dossier-soumission/site
+   rsync -av --exclude LISEZMOI.md --exclude Caddyfile.exemple --exclude .DS_Store -e "ssh -i ~/.ssh/rope_upcloud" dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/
+   ```
+5. **Secrets** — sur le serveur, les trois secrets sont générés et écrits sans s'afficher :
+   ```bash
+   cp .env.production.example .env.production && chmod 600 .env.production
+   sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 32)/; s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/; s/^SERVER_PEPPER=.*/SERVER_PEPPER=$(openssl rand -hex 32)/" .env.production
+   nano .env.production   # ACME_EMAIL, Infobip (ou test fermé, ci-dessous), REVIEW_ACCOUNTS
+   ```
 6. **Lancer** :
    ```bash
    docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
@@ -378,51 +393,62 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 
 ⚠️ **`SERVER_PEPPER` ne change jamais après la mise en ligne** : tous les numéros sont hachés avec, un nouveau pepper rend chaque compte introuvable. `JWT_SECRET` peut tourner (tout le monde est déconnecté).
 
-### Étapes mobile (Expo / App Stores)
+### Test fermé (en place depuis le 21/12, en attendant Infobip)
 
-```bash
-# Installer EAS CLI
-npm install -g eas-cli
-eas login
+Le backend refuse de démarrer sans Infobip. Pour tester à quelques personnes sans SMS :
 
-# Configurer le projet Expo (ajouter projectId dans app.json)
-eas build:configure
-
-# Build de préproduction (TestFlight / Internal Track)
-eas build --platform ios --profile preview
-eas build --platform android --profile preview
-
-# Soumettre aux stores
-eas submit --platform ios
-eas submit --platform android
+```
+INFOBIP_BASE_URL=https://sms-desactive.invalid   # .invalid ne se résout jamais : aucun numéro ne sort du serveur
+INFOBIP_API_KEY=test-ferme
+REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres par personne : shuf -i 100000-999999 -n 2
 ```
 
-**Comptes à créer :**
-- Apple Developer Program (99 $/an) → App Store + APNs
-- Google Play Console (25 $ une fois) → Play Store + FCM
-- Expo account → EAS Build (gratuit jusqu'à 30 builds/mois)
+- Les numéros listés se connectent avec leur code fixe ; tout autre numéro reçoit une erreur (l'envoi du SMS échoue) : personne d'autre ne peut créer de compte.
+- Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
+- Passage à Infobip : vraie URL et vraie clé, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et signer le DPA.
 
-**Ajouter dans `app.json` avant le build EAS :**
-```json
-"extra": { "eas": { "projectId": "<votre-expo-project-id>" } }
+### Étapes mobile (Expo / App Stores)
+
+Projet EAS déjà créé (compte Expo `exjesu`, `extra.eas.projectId` dans `app.json`), EAS CLI installée et connectée. Comptes : Apple Developer ✅, Expo ✅, Google Play Console ⏳ (25 $ une fois).
+
+**iPhone de test, sans TestFlight ni relecture Apple** (distribution interne = « ad hoc », profil `preview`) :
+
+```bash
+cd mobile
+eas device:create                               # « Website » : lien/QR à ouvrir dans Safari sur CHAQUE iPhone, puis Réglages → Profil téléchargé → Installer
+eas build --profile preview --platform ios      # connexion Apple faite par le propriétaire du compte ; accepter la clé push
+```
+
+- Le lien/QR de fin de build installe l'app. iOS 16+ exige le **mode développeur** (Réglages → Confidentialité et sécurité → Mode développeur, puis redémarrage).
+- La liste des appareils est inscrite dans le profil d'installation : un iPhone ajouté plus tard = refaire `eas build`.
+- EAS envoie le dossier `mobile/` **tel qu'il est sur le disque**, modifications non commitées comprises.
+- Android : `eas build --profile preview --platform android` produit un APK installable directement.
+
+**Stores** (après le test sur appareils réels) :
+
+```bash
+eas build --platform ios --profile production
+eas build --platform android --profile production
+eas submit --platform ios
+eas submit --platform android
 ```
 
 **URL de l'API** : dans `mobile/eas.json`, profils `preview` et `production` (`EXPO_PUBLIC_API_URL`, pas un secret : elle finit dans l'app). `ROPE_RELEASE=1` y active le garde-fou de `mobile/app.config.js` : un build de distribution sans URL https est refusé avant l'envoi. Le profil `development` garde `mobile/.env` (backend local). `preview` produit un APK Android installable directement.
 
 ### Checklist sécurité avant mise en ligne
 
-Les points marqués 🔒 sont imposés par le code ou la configuration : le serveur refuse de démarrer, ou le script d'initialisation les applique. Reste à les constater sur le vrai serveur.
+Les points marqués 🔒 sont imposés par le code ou la configuration : le serveur refuse de démarrer, ou le script d'initialisation les applique. Cochés le 21/12 : le backend de production a démarré (donc la vérification de config est passée) et `ufw status` a été constaté sur le serveur.
 
-- [ ] 🔒 `JWT_SECRET` et `SERVER_PEPPER` générés (64 chars, `openssl rand -hex 32`) — refus de démarrer sinon
-- [ ] 🔒 `OTP_BYPASS_ENABLED=false` en prod — figé dans `docker-compose.prod.yml` + refus de démarrer sinon
-- [ ] PostgreSQL : sur le même VPS, trafic limité au réseau Docker interne (`DATABASE_SSL=disable`, aucun port publié). Si base managée un jour : `DATABASE_SSL=require`
-- [ ] 🔒 Firewall VPS : seuls 80, 443, 22 (SSH par clé uniquement, root interdit) — `deploy/cloud-init.yml`
-- [ ] 🔒 Fail2ban sur SSH — `deploy/cloud-init.yml`
-- [ ] 🔒 `ALLOWED_ORIGINS` restreint (API et socket.io) — dérivé de `SITE_DOMAIN`
-- [ ] 🔒 `TRUST_PROXY=1` derrière Caddy (rate-limit par client)
+- [x] 🔒 `JWT_SECRET` et `SERVER_PEPPER` générés (64 chars, `openssl rand -hex 32`) — refus de démarrer sinon
+- [x] 🔒 `OTP_BYPASS_ENABLED=false` en prod — figé dans `docker-compose.prod.yml` + refus de démarrer sinon
+- [x] PostgreSQL : sur le même VPS, trafic limité au réseau Docker interne (`DATABASE_SSL=disable`, aucun port publié). Si base managée un jour : `DATABASE_SSL=require`
+- [x] 🔒 Firewall VPS : seuls 80, 443, 22 (SSH par clé uniquement, root interdit) — `deploy/cloud-init.yml`
+- [ ] 🔒 Fail2ban sur SSH — `deploy/cloud-init.yml` (à constater : `sudo fail2ban-client status sshd`)
+- [x] 🔒 `ALLOWED_ORIGINS` restreint (API et socket.io) — dérivé de `SITE_DOMAIN`
+- [x] 🔒 `TRUST_PROXY=1` derrière Caddy (rate-limit par client)
 - [ ] Rotation de `JWT_SECRET` tous les 90 jours (agenda) — **jamais `SERVER_PEPPER`**
 - [ ] Backups PostgreSQL testés (restore drill)
-- [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement)
+- [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement) (à constater : `cat /etc/systemd/journald.conf.d/rope.conf`)
 - [ ] `REVIEW_ACCOUNTS` vidé après l'approbation des stores
 - [ ] DPA (Data Processing Agreement) : celui d'UpCloud est intégré à ses conditions d'utilisation (contraignant dès leur acceptation, sous-traitants = ses filiales à 100 %, liste en annexe 1). Reste à le relire, et à en signer un avec le fournisseur SMS (lieu de traitement Infobip à fixer, voir `sms.js`)
 
