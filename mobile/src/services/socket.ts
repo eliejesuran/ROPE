@@ -1,8 +1,7 @@
 import { io, Socket } from 'socket.io-client';
 import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
-
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000';
+import { API_URL as BASE_URL } from './config';
 
 let socket: Socket | null = null;
 
