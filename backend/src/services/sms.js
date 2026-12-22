@@ -9,9 +9,9 @@ const logger = require('./logger');
  * Contrat avec Infobip Ltd (Royaume-Uni, pays reconnu adéquat par l'UE). Son
  * DPA fait partie des conditions acceptées à l'inscription : rien à signer.
  * Les données sont traitées dans ses centres de données de l'UE par défaut
- * (DPA, art. 6.2), mais son support peut y accéder depuis hors UE. Pour rester
- * 100 % UE : demander par écrit la région UE verrouillée (CLAUDE.md, checklist
- * sécurité, ligne DPA).
+ * (DPA, art. 6.2), mais son support peut y accéder depuis hors UE. Pour garder
+ * les données dans l'UE autant que possible : région UE verrouillée, demandée
+ * par écrit (CLAUDE.md, checklist sécurité, ligne DPA).
  *
  * Production : OTP_BYPASS_ENABLED=false (le démarrage est refusé sinon,
  * voir config/env.js). Les comptes de revue des stores ne passent pas par

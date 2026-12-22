@@ -57,10 +57,10 @@ Dernière mise à jour : 2025
 | Sous-traitant | Pays | Rôle | Garanties |
 |---|---|---|---|
 | UpCloud Oy (Finlande) | 🇩🇪 UE (serveur à Francfort, Allemagne) | Hébergement serveur et base de données | DPA intégré aux CGU d'UpCloud, ISO 27001, sous-traitants = filiales à 100 % |
-| Infobip | ⚠️ à vérifier (siège au Royaume-Uni, opérations en Croatie) | Envoi SMS OTP (Sprint 2) | DPA et garanties de transfert à vérifier |
-| Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, aucun contenu) | À vérifier : Data Privacy Framework ou clauses contractuelles types |
+| Infobip Ltd (Royaume-Uni, pays adéquat) | 🇪🇺 UE par défaut (centres de données de l'UE) ; son assistance peut y accéder depuis d'autres pays | Envoi SMS OTP (Sprint 2) | DPA intégré aux conditions d'Infobip ; région UE verrouillée demandée par écrit |
+| Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, aucun contenu) | Certification Data Privacy Framework UE–États-Unis |
 
-Messages, clés et numéros (hachés) restent dans l'UE. Les seuls transferts hors UE possibles sont ceux du tableau (SMS selon le fournisseur, notifications push via Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
+Messages, clés et numéros (hachés) sont hébergés dans l'UE, et l'objectif est d'y garder les données autant que possible, sans le promettre de façon absolue. Transferts hors UE possibles : ceux du tableau (accès de l'assistance d'Infobip, notifications push via Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
 
 ---
 
