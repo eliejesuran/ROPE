@@ -496,12 +496,12 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 - [x] 🔒 `OTP_BYPASS_ENABLED=false` en prod — figé dans `docker-compose.prod.yml` + refus de démarrer sinon
 - [x] PostgreSQL : sur le même VPS, trafic limité au réseau Docker interne (`DATABASE_SSL=disable`, aucun port publié). Si base managée un jour : `DATABASE_SSL=require`
 - [x] 🔒 Firewall VPS : seuls 80, 443, 22 (SSH par clé uniquement, root interdit) — `deploy/cloud-init.yml`
-- [ ] 🔒 Fail2ban sur SSH — `deploy/cloud-init.yml` (à constater : `sudo fail2ban-client status sshd`)
+- [x] 🔒 Fail2ban sur SSH — `deploy/cloud-init.yml` (constaté le 22/12 : actif, adresses déjà bannies)
 - [x] 🔒 `ALLOWED_ORIGINS` restreint (API et socket.io) — dérivé de `SITE_DOMAIN`
 - [x] 🔒 `TRUST_PROXY=1` derrière Caddy (rate-limit par client)
 - [ ] Rotation de `JWT_SECRET` tous les 90 jours (agenda) — **jamais `SERVER_PEPPER`**
 - [x] Backups PostgreSQL testés (restore drill) — installés sur le serveur le 21/12 ; première sauvegarde copiée sur le Mac et restaurée par `verify-backup.sh` (10 tables, comme la production). À refaire chaque mois (« Sauvegardes »)
-- [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement) (à constater : `cat /etc/systemd/journald.conf.d/rope.conf`)
+- [x] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement) (constaté le 22/12 : `MaxRetentionSec=30day`)
 - [ ] `REVIEW_ACCOUNTS` vidé après l'approbation des stores
 - [ ] DPA (Data Processing Agreement) : celui d'UpCloud est intégré à ses conditions d'utilisation (contraignant dès leur acceptation, sous-traitants = ses filiales à 100 %, liste en annexe 1). Reste à le relire. Infobip : rien à signer, son DPA fait partie des conditions acceptées à l'inscription (conditions art. 6.3, DPA art. 7.1). Restent : (1) s'abonner aux changements de sous-traitants (formulaire en bas de https://www.infobip.com/policies/processors, le DPA l'exige, art. 5.1) ; (2) demander par écrit (un e-mail suffit, art. 6.2) le centre de données « EU region-locked » avec un support limité à l'UE et aux pays adéquats ; (3) garder une copie datée du PDF du DPA (version 2.0 du 01/09/2026)
 
