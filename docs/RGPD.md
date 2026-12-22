@@ -60,7 +60,7 @@ Dernière mise à jour : 2025
 | Infobip Ltd (Royaume-Uni, pays adéquat) | 🇪🇺 UE par défaut (centres de données de l'UE) ; son assistance peut y accéder depuis d'autres pays | Envoi SMS OTP (Sprint 2) | DPA intégré aux conditions d'Infobip ; région UE verrouillée demandée par écrit |
 | Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, aucun contenu) | Certification Data Privacy Framework UE–États-Unis |
 
-Messages, clés et numéros (hachés) sont hébergés dans l'UE, et l'objectif est d'y garder les données autant que possible, sans le promettre de façon absolue. Transferts hors UE possibles : ceux du tableau (accès de l'assistance d'Infobip, notifications push via Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
+Messages, clés et numéros (hachés) restent dans l'UE ; les services utilisés sont choisis dans l'UE autant que possible. Transferts hors UE possibles : ceux du tableau (accès de l'assistance d'Infobip, notifications push via Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
 
 ---
 

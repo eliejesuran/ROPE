@@ -1,8 +1,8 @@
 # ROPE
 
-> Messagerie privée, numéro de téléphone uniquement, hébergée dans l'Union européenne (les données y restent autant que possible), RGPD by design.
+> Messagerie privée, numéro de téléphone uniquement, serveurs dans l'Union européenne, RGPD by design.
 >
-> Pas de promesse absolue dans les textes publics (« 100 % européenne », « vos données restent dans l'UE », « aucune donnée conservée ») : l'assistance d'Infobip peut accéder aux données hors UE, les notifications passent par les États-Unis, et la loi peut imposer une conservation. Écrire « autant que possible », « le moins de données possible ».
+> Textes publics : « vos données restent dans l'UE », serveurs en Allemagne, services choisis dans l'UE autant que possible. Pas de « 100 % européenne » : les notifications passent par les États-Unis (sans contenu) et l'assistance d'Infobip peut accéder aux SMS depuis hors UE, deux exceptions que la politique de confidentialité cite.
 
 ## Sprint 1 — Terminé ✅
 
@@ -358,7 +358,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Codes SMS expirés effacés (toutes les 10 min) : la politique de confidentialité l'annonce | ✅ 21/12 | `backend/src/services/cron.js` |
 | Chiffrement déclaré à Apple (`ITSAppUsesNonExemptEncryption: true`, déclaration ANSSI pour la France), iPad désactivé (`supportsTablet: false`) | ✅ 21/12 | `mobile/app.json`, `dossier-soumission/04`, section D |
 
-### Infrastructure dans l'Union européenne (autant que possible)
+### Infrastructure dans l'Union européenne
 
 | Tâche | Service EU | Notes |
 |---|---|---|
