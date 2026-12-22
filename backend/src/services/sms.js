@@ -6,11 +6,12 @@ const logger = require('./logger');
  * Sprint 1: OTP_BYPASS_ENABLED=true → code returned in API response, no SMS sent
  * Sprint 2: Infobip (https://www.infobip.com/)
  *
- * Infobip est née en Croatie, mais son entité principale est au Royaume-Uni.
- * Le lieu de traitement des numéros n'est donc pas garanti dans l'UE par
- * défaut : il doit être fixé par le contrat de sous-traitance (DPA) avant la
- * mise en ligne, sinon prendre un fournisseur SMS européen.
- * Voir dossier-soumission/01-checklist-soumission.md (« Fournisseur SMS »).
+ * Contrat avec Infobip Ltd (Royaume-Uni, pays reconnu adéquat par l'UE). Son
+ * DPA fait partie des conditions acceptées à l'inscription : rien à signer.
+ * Les données sont traitées dans ses centres de données de l'UE par défaut
+ * (DPA, art. 6.2), mais son support peut y accéder depuis hors UE. Pour rester
+ * 100 % UE : demander par écrit la région UE verrouillée (CLAUDE.md, checklist
+ * sécurité, ligne DPA).
  *
  * Production : OTP_BYPASS_ENABLED=false (le démarrage est refusé sinon,
  * voir config/env.js). Les comptes de revue des stores ne passent pas par

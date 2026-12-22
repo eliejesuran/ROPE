@@ -343,7 +343,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Dépendances mobiles alignées sur Expo SDK 54 avant le premier build natif (expo-doctor 18/18) | ✅ 21/12 | `mobile/package.json` |
 | Apple Developer Program | ✅ | — |
 | Distribution iOS interne sur 2 iPhone, sans TestFlight (voir « Étapes mobile ») | ⏳ en cours 21/12 | `mobile/eas.json` (profil `preview`) |
-| Infobip : compte d'essai créé (15 SMS, envoyés seulement aux numéros vérifiés). Reste l'offre payante, les pays autorisés et le DPA | ⏳ | `backend/src/services/sms.js` |
+| Infobip : compte d'essai créé (15 SMS, envoyés seulement aux numéros vérifiés). Reste l'offre payante, les pays autorisés et la demande de région UE verrouillée (le DPA, lui, s'applique déjà : rien à signer) | ⏳ | `backend/src/services/sms.js` |
 | Google Play Console | ⏳ compte à créer | — |
 | URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
 | CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
@@ -365,7 +365,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Redis | Self-hosted sur le VPS (container Docker) | Rate-limit OTP seulement, rien à persister |
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
 | Domaine | **Infomaniak** (Suisse, pays reconnu adéquat par l'UE) | Registrar et DNS ; le MX pointe vers la messagerie Infomaniak (adresses `support@`, `privacy@`) |
-| SMS OTP | **Infobip** (déjà intégré) ou un fournisseur européen | Lieu de traitement à fixer par le DPA (entité principale au Royaume-Uni) |
+| SMS OTP | **Infobip** (déjà intégré) ou un fournisseur européen | Contrat avec Infobip Ltd (Royaume-Uni, pays adéquat). Données dans ses centres de données de l'UE par défaut (DPA, art. 6.2), mais support possible depuis hors UE : demander par écrit la région UE verrouillée |
 | Push notifications | **Expo Push Service** (intermédiaire US) | Seul le token opaque transite, pas de contenu |
 | Object storage (futures pièces jointes) | **UpCloud Managed Object Storage** (région EU) | Compatible S3 |
 | Monitoring | **Grafana Cloud EU** (région Frankfurt) ou self-hosted | Stack Grafana+Prometheus sur le VPS |
@@ -425,7 +425,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 
 - Les numéros listés se connectent avec leur code fixe ; tout autre numéro reçoit une erreur (l'envoi du SMS échoue) : personne d'autre ne peut créer de compte.
 - Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
-- Passage à Infobip : vraie URL et vraie clé, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et signer le DPA.
+- Passage à Infobip : vraie URL et vraie clé, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et demander la région UE verrouillée (checklist sécurité, ligne DPA).
 
 ### Sauvegardes
 
@@ -503,7 +503,7 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 - [x] Backups PostgreSQL testés (restore drill) — installés sur le serveur le 21/12 ; première sauvegarde copiée sur le Mac et restaurée par `verify-backup.sh` (10 tables, comme la production). À refaire chaque mois (« Sauvegardes »)
 - [ ] 🔒 Rétention des logs 30 jours (journald, `deploy/cloud-init.yml`) — pas de PII (UUID et 4 derniers chiffres seulement) (à constater : `cat /etc/systemd/journald.conf.d/rope.conf`)
 - [ ] `REVIEW_ACCOUNTS` vidé après l'approbation des stores
-- [ ] DPA (Data Processing Agreement) : celui d'UpCloud est intégré à ses conditions d'utilisation (contraignant dès leur acceptation, sous-traitants = ses filiales à 100 %, liste en annexe 1). Reste à le relire, et à en signer un avec le fournisseur SMS (lieu de traitement Infobip à fixer, voir `sms.js`)
+- [ ] DPA (Data Processing Agreement) : celui d'UpCloud est intégré à ses conditions d'utilisation (contraignant dès leur acceptation, sous-traitants = ses filiales à 100 %, liste en annexe 1). Reste à le relire. Infobip : rien à signer, son DPA fait partie des conditions acceptées à l'inscription (conditions art. 6.3, DPA art. 7.1). Restent : (1) s'abonner aux changements de sous-traitants (formulaire en bas de https://www.infobip.com/policies/processors, le DPA l'exige, art. 5.1) ; (2) demander par écrit (un e-mail suffit, art. 6.2) le centre de données « EU region-locked » avec un support limité à l'UE et aux pays adéquats ; (3) garder une copie datée du PDF du DPA (version 2.0 du 01/09/2026)
 
 ### Roadmap Sprint 4+
 
