@@ -16,7 +16,7 @@
 | Suppression de compte RGPD | ✅ | `backend/src/routes/account.js` |
 | Backend Node.js + PostgreSQL + Redis | ✅ | `backend/src/` + `docker-compose.yml` |
 | App React Native / Expo 54 | ✅ | `mobile/` |
-| Batterie de tests automatisés (113 tests) | ✅ | `backend/src/__tests__/` |
+| Batterie de tests automatisés (205 backend, 210 mobile) | ✅ | `backend/src/__tests__/`, `mobile/src/__tests__/` |
 | Token invalide → auto-logout | ✅ | `mobile/src/services/authContext.tsx` |
 
 ## Sprint 2 — Terminé ✅
@@ -125,9 +125,10 @@ __tests__/
   cron.test.js              — 5 tests (purge des messages éphémères, des codes SMS expirés, des signalements traités > 12 mois)
   suspension.test.js        — 5 tests (jetons, refresh, connexion sans SMS, introuvable, messages refusés)
   moderationAlerts.test.js  — 4 tests (alerte sans donnée du signalement, rappel, échec sans effet)
-  contacts.test.js          — 11 tests
+  contacts.test.js          — 12 tests (+ contact supprimé : conversation gardée, anonymisée)
   messages.test.js          — 21 tests (+ éphémères)
   account.test.js           — 12 tests (+ export RGPD)
+  accountPurge.test.js      — 5 tests (purge complète, message refusé vers un compte supprimé)
   keys.test.js              — 28 tests (+ /status, /identity, invalidation IK, DELETE x3dh-init, spkId)
   push.test.js              — 8 tests (register/unregister)
   security.unit.test.js     — 11 tests (deterministicPhoneHash, normalisePhone)
@@ -151,7 +152,11 @@ services/
   aes.ts                        — primitives AES-256-GCM + helpers base64 (partagées)
   secureFiles.ts                — fichiers JSON chiffrés (état DR > 2048 octets SecureStore)
   crypto.ts                     — X3DH (SPK versionnés) + Double Ratchet (mutex par conv) + wipeAllCryptoState()
-  messageStore.ts               — store local de plaintext chiffré (les clés DR sont à usage unique)
+  messageStore.ts               — store local de plaintext chiffré (les clés DR sont à usage unique),
+                                  avec expéditeur et date : historique lisible sans le serveur
+  catchUp.ts                    — rattrapage : relance après chaque signal, nouvelles tentatives, pages manquantes
+  dataExport.ts                 — export RGPD : fichier JSON remis à la feuille de partage (expo-sharing)
+  contact.ts                    — nom affiché d'un contact (« Compte supprimé »)
   legal.ts                      — adresses des pages légales du site (confidentialité, conditions), ouverture
 metro.config.js                 — unstable_enablePackageExports pour @noble/curves
 ```
@@ -222,6 +227,8 @@ En production, le backend **refuse de démarrer** si la configuration est danger
 
 - Numéro hashé HMAC-SHA256 + pepper (jamais stocké en clair)
 - `DELETE /api/account` : `phone_hash` → `DELETED_<id>`, ciphertext effacé
+- Suppression côté contact : le serveur efface tout, mais les messages **déjà reçus restent sur le téléphone du contact** (annoncé sur `supprimer-mon-compte.html`). Il voit la conversation « Compte supprimé », en lecture seule, et peut la supprimer (menu ⋯). `GET /api/contacts/conversations` la rend avec `contact_deleted: true`, sans nom ni numéro
+- Export (art. 20) : un **fichier JSON** (compte, conversations, nombre de messages). Le texte des messages n'y est pas : le serveur ne peut pas le lire
 - Logs : UUID seulement, jamais de PII
 - Hébergement : UpCloud Oy (entreprise finlandaise, ISO 27001), serveur à Francfort (Allemagne, UE, zone DE-FRA1)
 
@@ -271,9 +278,20 @@ Test :
 5. Recharger la conversation → le message expiré n'apparaît plus
 
 ### Export RGPD
-1. Ouvrir le menu `⋯` → "Exporter mes données (RGPD)"
-2. Une alerte doit s'afficher avec : date de création du compte, nb de conversations, nb total de messages
+1. Ouvrir le menu `⋯` → « Exporter mes données (RGPD) »
+2. La feuille de partage s'ouvre avec `rope-export-AAAA-MM-JJ.json` → « Enregistrer dans Fichiers » → l'ouvrir : compte, conversations, nombre de messages
 3. Vérifier que le ciphertext n'apparaît jamais dans la réponse : `GET /api/account/export` avec un token valide
+
+### Rattrapage après une coupure
+1. iPhone B, conversation ouverte → mode avion
+2. iPhone A envoie 3 messages
+3. iPhone B : couper le mode avion → les 3 messages arrivent en quelques secondes, dans l'ordre, sans rien toucher
+4. Écrire **depuis** l'iPhone en mode avion n'est pas mis en file d'attente : alerte « Message non envoyé », le texte reste dans le champ
+
+### Suppression de compte, vue du contact
+1. A et B échangent quelques messages → B supprime son compte
+2. A : la conversation devient « Compte supprimé », l'historique reste lisible, le champ de saisie disparaît
+3. A : menu `⋯` de la conversation → « Supprimer la conversation » → elle quitte la liste
 
 ### Rotation SPK / replenishment OPKs
 1. Après login, vérifier : `GET /api/keys/status` → `{ opkCount: 10, spkId: 1, spkCreatedAt: "..." }`
@@ -304,13 +322,16 @@ Test :
 | 12 | 🟠 Élevé | ✅ Corrigé 12/06 | `authContext.tsx` | Connexion d'un **autre compte** sur le même téléphone : l'état crypto du compte précédent (IK, ratchets, plaintexts) était réutilisé tel quel → sessions désynchronisées + fuite d'historique entre comptes | Marqueur `state_owner_phone` ; si le numéro change → `wipeAllCryptoState()` + `wipeMessageStore()` avant de générer les clés |
 | 13 | 🟠 Élevé | ✅ Corrigé 12/06 | `ChatScreen.tsx`, `socket.ts` | iOS coupe le socket en arrière-plan ; les messages envoyés pendant ce temps n'étaient **jamais** affichés tant que la conv restait ouverte (« messages perdus ») — et le push ne réveille pas Expo Go | Catch-up : refetch sur reconnexion socket (`onReconnect`) + retour au premier plan (`AppState`) + **poll 8 s** tant que la conv est ouverte — peu coûteux car le store local rend l'opération idempotente (cache hits, re-render sauté si rien de neuf) |
 | 14 | 🟡 Moyen | ✅ Corrigé 12/06 | `ChatScreen.tsx` | Seuls les 50 derniers messages étaient chargés (`LIMIT 50`), aucune pagination dans l'UI → au-delà, les anciens messages semblaient « perdus » | Pagination `before=` via `onStartReached` (scroll vers le haut) + `maintainVisibleContentPosition` |
+| 15 | 🟠 Élevé | ✅ Corrigé 23/12 | `catchUp.ts`, `ChatScreen.tsx`, `ConversationListScreen.tsx`, `socket.ts` | Test sur iPhone : après le mode avion, messages manqués. Le retour au premier plan lançait une requête avant que le réseau ne marche ; la reconnexion du socket se greffait sur elle au lieu d'en lancer une autre ; l'échec n'était pas retenté (le poll ne tourne que socket coupé). La liste, elle, n'avait aucun rattrapage | `createCatchUp` : un signal pendant une passe en relance une, un échec passager est retenté (1, 2, 4, 8 s). Lectures coupées à 15 s. Plus de 50 messages manqués : pages remontées jusqu'à l'historique connu. Session non établie hors ligne : refaite au retour du réseau. `pingTimeout` 60 → 20 s : un téléphone coupé passe plus vite « hors ligne », donc reçoit ses push |
+| 16 | 🟠 Élevé | ✅ Corrigé 23/12 | `contacts.js`, `messageStore.ts`, `ChatScreen.tsx` | La suppression d'un compte faisait disparaître la conversation chez le contact, contrairement à ce qu'annonce le site ; les textes restaient sur son téléphone, invisibles et impossibles à effacer | Store local autonome (expéditeur + date) ; conversation « Compte supprimé » en lecture seule, que le contact peut supprimer. Envoi vers un compte supprimé refusé (403), rien n'est stocké |
+| 17 | 🟡 Moyen | ✅ Corrigé 23/12 | `dataExport.ts` | L'export RGPD n'était qu'une alerte, alors que le site et la politique de confidentialité promettent un fichier lisible par machine | Fichier JSON + feuille de partage (`expo-sharing`), effacé du cache après partage sur iOS |
 
 ### Architecture du store local (fix bugs 1+2 — modèle Signal)
 
 ```
 Réception (socket ou fetch) ──► drDecrypt UNE fois ──► messageStore (fichier chiffré)
 Envoi                        ──► drEncrypt           ──► messageStore (plaintext local)
-Affichage (toute ouverture)  ──► messageStore d'abord ; déchiffrement seulement si jamais vu
+Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis le serveur, pour les seuls messages jamais vus
 ```
 
 - `mobile/src/services/messageStore.ts` — un fichier JSON par conversation dans `documentDirectory/msgstore/`, chiffré AES-256-GCM avec `msgstore_key` (SecureStore). Les entrées portent `expires_at` → les éphémères disparaissent aussi du store local, même hors-ligne.
@@ -347,7 +368,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` peuvent se connecter, aucun SMS envoyé (voir « Test fermé » plus bas) | ✅ 21/12 | `.env.production` (serveur) |
 | Dépendances mobiles alignées sur Expo SDK 54 avant le premier build natif (expo-doctor 18/18) | ✅ 21/12 | `mobile/package.json` |
 | Apple Developer Program | ✅ | — |
-| Distribution iOS interne sur 2 iPhone, sans TestFlight (voir « Étapes mobile ») | ⏳ en cours 21/12 | `mobile/eas.json` (profil `preview`) |
+| Distribution iOS interne sur 2 iPhone, sans TestFlight (voir « Étapes mobile »). Test concluant le 23/12 ; trois écarts corrigés (bugs 15 à 17), ⚠ à revérifier avec un nouveau build : serveur à mettre à jour d'abord | ✅ 23/12 | `mobile/eas.json` (profil `preview`) |
 | Infobip : compte d'essai créé (15 SMS, envoyés seulement aux numéros vérifiés). Reste l'offre payante, les pays autorisés et la demande de région UE verrouillée (le DPA, lui, s'applique déjà : rien à signer) | ⏳ | `backend/src/services/sms.js` |
 | Google Play Console | ⏳ compte à créer | — |
 | URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
