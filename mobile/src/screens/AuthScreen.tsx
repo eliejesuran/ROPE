@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   StyleSheet, KeyboardAvoidingView, Platform,
-  ActivityIndicator, Alert,
+  ActivityIndicator, Alert, ScrollView,
 } from 'react-native';
 import { useAuth } from '../services/authContext';
+import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
 
 type Step = 'phone' | 'otp';
 
@@ -15,9 +16,11 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [devCode, setDevCode] = useState<string | null>(null);
+  // Acceptation des conditions (Apple 1.2) : obligatoire avant de recevoir le code.
+  const [accepted, setAccepted] = useState(false);
 
   const handleRequestOtp = async () => {
-    if (!phone.trim()) return;
+    if (!phone.trim() || !accepted) return;
     setLoading(true);
     try {
       const result = await requestOtp(phone.trim());
@@ -54,7 +57,10 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.inner}>
+      <ScrollView
+        contentContainerStyle={styles.inner}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.logo}>ROPE</Text>
         <Text style={styles.tagline}>Messaging. Private. European.</Text>
 
@@ -71,9 +77,34 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
               autoFocus
             />
             <TouchableOpacity
-              style={[styles.button, loading && styles.buttonDisabled]}
+              style={styles.termsRow}
+              onPress={() => setAccepted(a => !a)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: accepted }}
+            >
+              <View style={[styles.checkbox, accepted && styles.checkboxOn]}>
+                {accepted && <Text style={styles.checkmark}>✓</Text>}
+              </View>
+              <Text style={styles.termsText}>
+                J'accepte les{' '}
+                <Text style={styles.link} onPress={() => openLegalPage(TERMS_URL)}>
+                  conditions d'utilisation
+                </Text>
+                {' '}et la{' '}
+                <Text style={styles.link} onPress={() => openLegalPage(PRIVACY_URL)}>
+                  politique de confidentialité
+                </Text>
+                .
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.zeroTolerance}>
+              Tolérance zéro pour les contenus abusifs et le harcèlement : tout contact peut
+              être signalé ou bloqué, et les comptes en cause peuvent être suspendus.
+            </Text>
+            <TouchableOpacity
+              style={[styles.button, (loading || !accepted) && styles.buttonDisabled]}
               onPress={handleRequestOtp}
-              disabled={loading}
+              disabled={loading || !accepted}
             >
               {loading
                 ? <ActivityIndicator color="#fff" />
@@ -118,7 +149,7 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
             </TouchableOpacity>
           </>
         )}
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -126,8 +157,8 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0a0a0f' },
   inner: {
-    flex: 1, justifyContent: 'center',
-    paddingHorizontal: 32, paddingBottom: 48,
+    flexGrow: 1, justifyContent: 'center',
+    paddingHorizontal: 32, paddingTop: 32, paddingBottom: 48,
   },
   logo: {
     fontSize: 42, fontWeight: '800',
@@ -160,6 +191,23 @@ const styles = StyleSheet.create({
     alignItems: 'center', marginBottom: 16,
   },
   buttonDisabled: { opacity: 0.5 },
+  termsRow: {
+    flexDirection: 'row', alignItems: 'center',
+    gap: 12, paddingVertical: 4, marginBottom: 8,
+  },
+  checkbox: {
+    width: 24, height: 24, borderRadius: 6,
+    borderWidth: 1.5, borderColor: '#4f9eff',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  checkboxOn: { backgroundColor: '#4f9eff' },
+  checkmark: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  termsText: { flex: 1, color: '#aaa', fontSize: 14, lineHeight: 20 },
+  link: { color: '#4f9eff', textDecorationLine: 'underline' },
+  zeroTolerance: {
+    color: '#777', fontSize: 12, lineHeight: 17,
+    marginBottom: 16,
+  },
   buttonText: {
     color: '#fff', fontSize: 16,
     fontWeight: '700',

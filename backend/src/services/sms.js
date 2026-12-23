@@ -1,4 +1,5 @@
 const logger = require('./logger');
+const { smsSenderFor } = require('../config/env');
 
 /**
  * SMS Service
@@ -16,7 +17,14 @@ const logger = require('./logger');
  * Production : OTP_BYPASS_ENABLED=false (le démarrage est refusé sinon,
  * voir config/env.js). Les comptes de revue des stores ne passent pas par
  * ce service (REVIEW_ACCOUNTS).
+ *
+ * L'expéditeur dépend du pays (SMS_SENDERS, voir config/env.js) : la Belgique
+ * exige un numéro, « ROPE » n'y passe pas.
  */
+
+// Groupes de statuts Infobip : une réponse 200 peut porter un message déjà
+// refusé (crédit épuisé, expéditeur interdit, pays non activé...).
+const FAILED_STATUS_GROUPS = new Set(['UNDELIVERABLE', 'EXPIRED', 'REJECTED']);
 
 async function sendOtp(phoneNumber, otp) {
   if (process.env.OTP_BYPASS_ENABLED === 'true') {
@@ -26,6 +34,9 @@ async function sendOtp(phoneNumber, otp) {
     return { success: true, dev: true };
   }
 
+  const sender = smsSenderFor(phoneNumber);
+  if (!sender) throw new Error('ROPE n\'est pas encore disponible dans ce pays.');
+
   const response = await fetch(`${process.env.INFOBIP_BASE_URL}/sms/2/text/advanced`, {
     method: 'POST',
     headers: {
@@ -34,13 +45,24 @@ async function sendOtp(phoneNumber, otp) {
     },
     body: JSON.stringify({
       messages: [{
-        from: 'ROPE',
+        from: sender,
         destinations: [{ to: phoneNumber }],
         text: `Your ROPE code: ${otp}. Valid 5 minutes. Never share it.`,
       }],
     }),
   });
-  if (!response.ok) throw new Error('SMS delivery failed');
+  if (!response.ok) {
+    logger.error('SMS refusé par Infobip', { httpStatus: response.status });
+    throw new Error('SMS delivery failed');
+  }
+
+  const body = await response.json().catch(() => null);
+  const status = body?.messages?.[0]?.status;
+  if (FAILED_STATUS_GROUPS.has(status?.groupName)) {
+    // Le nom du statut seulement : la description peut contenir le numéro
+    logger.error('SMS refusé par Infobip', { status: status.name });
+    throw new Error('SMS delivery failed');
+  }
   return { success: true };
 }
 

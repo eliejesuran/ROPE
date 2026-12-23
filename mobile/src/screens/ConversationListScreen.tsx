@@ -8,6 +8,7 @@ import { useAuth } from '../services/authContext';
 import { wipeAllCryptoState } from '../services/crypto';
 import { wipeMessageStore } from '../services/messageStore';
 import { onNewMessage } from '../services/socket';
+import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
 
 interface Conversation {
   conversation_id: string;
@@ -211,6 +212,16 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
         <Text style={styles.footerText}>
           🔒 End-to-end encrypted · EU-hosted · GDPR
         </Text>
+        {/* Liens légaux toujours visibles (Apple 5.1.1, Google Play) */}
+        <View style={styles.footerLinks}>
+          <TouchableOpacity onPress={() => openLegalPage(PRIVACY_URL)} accessibilityRole="link">
+            <Text style={styles.footerLink}>Confidentialité</Text>
+          </TouchableOpacity>
+          <Text style={styles.footerSep}>·</Text>
+          <TouchableOpacity onPress={() => openLegalPage(TERMS_URL)} accessibilityRole="link">
+            <Text style={styles.footerLink}>Conditions d'utilisation</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -263,8 +274,11 @@ const styles = StyleSheet.create({
   emptyText: { color: '#666', fontSize: 16, marginBottom: 8 },
   emptyHint: { color: '#444', fontSize: 13, textAlign: 'center', paddingHorizontal: 32 },
   footer: {
-    padding: 12, alignItems: 'center',
+    paddingTop: 12, paddingBottom: 4, alignItems: 'center',
     borderTopWidth: 1, borderTopColor: '#111120',
   },
   footerText: { color: '#333', fontSize: 11 },
+  footerLinks: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  footerLink: { color: '#4f9eff', fontSize: 12, paddingVertical: 10, paddingHorizontal: 4 },
+  footerSep: { color: '#333', fontSize: 12 },
 });

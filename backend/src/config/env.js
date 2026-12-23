@@ -87,6 +87,54 @@ function parseModeratorPhones(raw) {
   });
 }
 
+// ── Expéditeur des SMS, par pays ──────────────────────────────────────────────
+// Chaque pays impose ses règles : « ROPE » passe en France ou en Allemagne, mais
+// la Belgique refuse les expéditeurs alphanumériques et exige un numéro.
+//   SMS_SENDERS=+32:32460000001,+33:ROPE
+// La liste vaut aussi liste des pays ouverts : aucun SMS ne part ailleurs, ce qui
+// limite la fraude aux SMS surtaxés. Règles par pays :
+// https://www.infobip.com/docs/sms/sms-coverage-and-connectivity
+// Non défini : expéditeur « ROPE » vers tous les pays.
+const DEFAULT_SMS_SENDER = 'ROPE';
+
+function parseSmsSenders(raw) {
+  const senders = new Map();
+  const value = (raw || '').trim();
+  if (!value) return senders;
+
+  for (const entry of value.split(',')) {
+    const [prefix, sender, ...rest] = entry.trim().split(':');
+    if (rest.length || !/^\+[1-9]\d{0,6}$/.test(prefix || '')) {
+      throw new Error(`SMS_SENDERS : entrée invalide « ${entry.trim()} » (format +indicatif:expéditeur)`);
+    }
+    // Un nom (3 à 11 lettres et chiffres) ou un numéro (chiffres seuls, sans +)
+    const isNumber = /^\d{4,15}$/.test(sender || '');
+    const isName = /^(?=.*[A-Za-z])[A-Za-z0-9]{3,11}$/.test(sender || '');
+    if (!isNumber && !isName) {
+      throw new Error(`SMS_SENDERS : expéditeur invalide pour ${prefix} (nom de 3 à 11 lettres et chiffres, ou numéro sans +)`);
+    }
+    senders.set(prefix, sender);
+  }
+  return senders;
+}
+
+/** Expéditeur à utiliser pour ce numéro, ou null si le pays n'est pas ouvert. */
+function smsSenderFor(phone, env = process.env) {
+  let senders;
+  try {
+    senders = parseSmsSenders(env.SMS_SENDERS);
+  } catch {
+    return null; // configuration invalide : déjà signalée au démarrage
+  }
+  if (senders.size === 0) return DEFAULT_SMS_SENDER;
+
+  // Le préfixe le plus long l'emporte (+3246 avant +32)
+  const prefix = [...senders.keys()]
+    .filter((p) => phone.startsWith(p))
+    .sort((a, b) => b.length - a.length)[0];
+  return prefix ? senders.get(prefix) : null;
+}
+
 /** Numéros des modérateurs ; configuration invalide (déjà signalée au démarrage) : aucun. */
 function moderatorPhones(env = process.env) {
   try {
@@ -122,7 +170,7 @@ function checkSecret(name, value, errors) {
 
 /**
  * Renvoie { errors, warnings }. Les erreurs empêchent le démarrage.
- * Hors production, seul le format de REVIEW_ACCOUNTS est vérifié.
+ * Hors production, seul le format des listes (REVIEW_ACCOUNTS, SMS_SENDERS...) est vérifié.
  */
 function checkEnv(env = process.env) {
   const errors = [];
@@ -138,6 +186,13 @@ function checkEnv(env = process.env) {
   let moderators = [];
   try {
     moderators = parseModeratorPhones(env.MODERATION_ALERT_PHONES);
+  } catch (err) {
+    errors.push(err.message);
+  }
+
+  let smsSenders = new Map();
+  try {
+    smsSenders = parseSmsSenders(env.SMS_SENDERS);
   } catch (err) {
     errors.push(err.message);
   }
@@ -160,6 +215,15 @@ function checkEnv(env = process.env) {
   if (!env.INFOBIP_API_KEY) errors.push('INFOBIP_API_KEY manquant : aucun SMS ne partirait');
   if (!/^https:\/\//.test(env.INFOBIP_BASE_URL || '')) {
     errors.push('INFOBIP_BASE_URL manquant ou pas en https://');
+  }
+
+  if (smsSenders.size === 0) {
+    warnings.push('SMS_SENDERS vide : SMS envoyés vers tous les pays, avec l\'expéditeur « ROPE » (refusé en Belgique)');
+  }
+  for (const [prefix, sender] of smsSenders) {
+    if (prefix.startsWith('+32') && !/^\d+$/.test(sender)) {
+      warnings.push('SMS_SENDERS : la Belgique (+32) n\'accepte pas les expéditeurs alphanumériques, un numéro est nécessaire');
+    }
   }
 
   const origins = allowedOrigins(env);
@@ -199,6 +263,8 @@ module.exports = {
   databaseSsl,
   parseReviewAccounts,
   reviewCodeFor,
+  parseSmsSenders,
+  smsSenderFor,
   parseModeratorPhones,
   moderatorPhones,
   checkEnv,

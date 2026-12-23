@@ -120,7 +120,8 @@ services/
   cron.js                   — node-cron, purge messages expirés (chaque minute) et codes SMS expirés (toutes les 10 min)
 __tests__/
   auth.test.js              — OTP flow + rate-limit + parcours sans bypass + comptes de revue
-  config.unit.test.js       — 21 tests (vérification de la configuration de production)
+  config.unit.test.js       — 28 tests (vérification de la configuration de production, SMS_SENDERS)
+  sms.unit.test.js          — 5 tests (expéditeur par pays, pays fermés, refus d'Infobip en réponse 200)
   cron.test.js              — 5 tests (purge des messages éphémères, des codes SMS expirés, des signalements traités > 12 mois)
   suspension.test.js        — 5 tests (jetons, refresh, connexion sans SMS, introuvable, messages refusés)
   moderationAlerts.test.js  — 4 tests (alerte sans donnée du signalement, rappel, échec sans effet)
@@ -151,6 +152,7 @@ services/
   secureFiles.ts                — fichiers JSON chiffrés (état DR > 2048 octets SecureStore)
   crypto.ts                     — X3DH (SPK versionnés) + Double Ratchet (mutex par conv) + wipeAllCryptoState()
   messageStore.ts               — store local de plaintext chiffré (les clés DR sont à usage unique)
+  legal.ts                      — adresses des pages légales du site (confidentialité, conditions), ouverture
 metro.config.js                 — unstable_enablePackageExports pour @noble/curves
 ```
 
@@ -203,6 +205,7 @@ Format ciphertext : `base64(cipher_bytes ‖ 16-byte GCM auth tag)` — compatib
 | `REDIS_URL` | `redis://localhost:6379` | `redis://redis:6379` (interne) | Rate-limit OTP |
 | `INFOBIP_BASE_URL` | *(vide)* | URL personnelle Infobip, en `https://` | SMS OTP |
 | `INFOBIP_API_KEY` | *(vide)* | clé API Infobip | SMS OTP |
+| `SMS_SENDERS` | *(vide)* | `+32:<numéro acheté>,+352:ROPE` | Expéditeur par pays, et liste des pays ouverts (aucun SMS ailleurs). La Belgique refuse « ROPE » : il faut un numéro. Vide = « ROPE » partout |
 | `ALLOWED_ORIGINS` | *(vide → `*`)* | `https://ropeapp.eu` | CORS de l'API et de socket.io (navigateurs seulement) |
 | `TRUST_PROXY` | *(vide)* | `1` (Caddy) | `req.ip` = IP du client ; sans lui, rate-limit partagé par tous |
 | `REVIEW_ACCOUNTS` | *(vide)* | `+numéro:code,...` le temps de la revue, puis vide | Code fixe pour les comptes de revue Apple/Google, sans SMS |
@@ -357,6 +360,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 | Signalements traités supprimés après 12 mois (politique de confidentialité) | ✅ 21/12 | `services/cron.js` |
 | Codes SMS expirés effacés (toutes les 10 min) : la politique de confidentialité l'annonce | ✅ 21/12 | `backend/src/services/cron.js` |
 | Chiffrement déclaré à Apple (`ITSAppUsesNonExemptEncryption: true`, déclaration ANSSI pour la France), iPad désactivé (`supportsTablet: false`) | ✅ 21/12 | `mobile/app.json`, `dossier-soumission/04`, section D |
+| Pages légales dans l'app (Apple 5.1.1, Google Play) : liens « Confidentialité » et « Conditions d'utilisation » en pied de la liste des conversations. Acceptation des conditions obligatoire avant l'envoi du code, avec la tolérance zéro écrite à l'écran (Apple 1.2) | ✅ 22/12, ⚠ adresses à vérifier sur le site avant le build | `mobile/src/services/legal.ts`, `AuthScreen.tsx`, `ConversationListScreen.tsx` |
 
 ### Infrastructure dans l'Union européenne
 
@@ -394,10 +398,10 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 1. **Serveur (UpCloud)** — d'abord *Account → Initialization scripts* : créer un script et y coller `deploy/cloud-init.yml` en entier. Puis créer le serveur : zone Francfort (DE-FRA1), modèle **Ubuntu Server 26.04 LTS** (ou 24.04), 1 vCPU / 1 Go pour les tests, sa **clé SSH**, **service de métadonnées activé** (obligatoire pour les modèles cloud-init), et le script d'initialisation créé juste avant. Attendre 5 minutes, puis `ssh -i ~/.ssh/rope_upcloud rope@<IP>` (root est désactivé ; la clé du Mac s'appelle `rope_upcloud`, pas `id_ed25519`, d'où le `-i`). Suivi : `sudo cloud-init status --wait --long`.
 2. **DNS** (zone Infomaniak) — **modifier** les A existants de `ropeapp.eu` et `www` (page de parking d'Infomaniak), **ajouter** `api` ; tous → IP du serveur. Ne pas toucher au MX. AAAA seulement une fois le HTTPS vérifié. Caddy ne peut obtenir les certificats qu'une fois le DNS propagé. Un résolveur qui a cherché un nom avant sa création garde la réponse « n'existe pas » jusqu'à 1 h (TTL négatif de la zone) : attendre, ou tester sans lui avec `curl --resolve api.ropeapp.eu:443:<IP> https://api.ropeapp.eu/health`.
 3. **Code** — sur le serveur : `git clone https://github.com/eliejesuran/ROPE.git` (dépôt public : pas de clé de déploiement. S'il devient privé : clé de déploiement en lecture seule, *Settings → Deploy keys*).
-4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git. Depuis le Mac (les notes internes `LISEZMOI.md` et `Caddyfile.exemple` restent hors du site, sinon elles seraient publiques) :
+4. **Site vitrine** — `dossier-soumission/` n'est pas dans Git : sur le Mac, il est dans `~/Twake/`. Depuis le Mac (les notes internes `LISEZMOI.md` et `Caddyfile.exemple` restent hors du site, sinon elles seraient publiques) :
    ```bash
    ssh -i ~/.ssh/rope_upcloud rope@<IP> mkdir -p ROPE/dossier-soumission/site
-   rsync -av --exclude LISEZMOI.md --exclude Caddyfile.exemple --exclude .DS_Store -e "ssh -i ~/.ssh/rope_upcloud" dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/
+   rsync -av --exclude LISEZMOI.md --exclude Caddyfile.exemple --exclude .DS_Store -e "ssh -i ~/.ssh/rope_upcloud" ~/Twake/dossier-soumission/site/ rope@<IP>:ROPE/dossier-soumission/site/
    ```
 5. **Secrets** — sur le serveur, les trois secrets sont générés et écrits sans s'afficher :
    ```bash
@@ -427,7 +431,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 
 - Les numéros listés se connectent avec leur code fixe ; tout autre numéro reçoit une erreur (l'envoi du SMS échoue) : personne d'autre ne peut créer de compte.
 - Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
-- Passage à Infobip : vraie URL et vraie clé, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et demander la région UE verrouillée (checklist sécurité, ligne DPA).
+- Passage à Infobip (pas à pas : `00-MISE-EN-LIGNE.md` du dossier de soumission) : vraie URL et vraie clé, `SMS_SENDERS`, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et demander la région UE verrouillée (checklist sécurité, ligne DPA).
 
 ### Sauvegardes
 
@@ -479,7 +483,7 @@ eas build --profile preview --platform ios      # connexion Apple faite par le p
 - EAS envoie le dossier `mobile/` **tel qu'il est sur le disque**, modifications non commitées comprises.
 - Android : `eas build --profile preview --platform android` produit un APK installable directement.
 
-**Stores** (après le test sur appareils réels) :
+**Stores** (après le test sur appareils réels). Avant chaque build : ouvrir sur un téléphone les adresses de `mobile/src/services/legal.ts` (un lien mort pendant la revue = rejet). Sur un réseau filtré (GIAL), ropeapp.eu est bloqué : tester en 4G.
 
 ```bash
 eas build --platform ios --profile production

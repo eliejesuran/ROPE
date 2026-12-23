@@ -10,6 +10,8 @@ const {
   reviewCodeFor,
   parseModeratorPhones,
   moderatorPhones,
+  parseSmsSenders,
+  smsSenderFor,
   checkEnv,
 } = require('../config/env');
 
@@ -185,5 +187,36 @@ describe('MODERATION_ALERT_PHONES', () => {
     const { errors, warnings } = checkEnv(prodEnv({ MODERATION_ALERT_PHONES: '+32470000001' }));
     expect(errors).toEqual([]);
     expect(warnings.join()).not.toMatch(/MODERATION_ALERT_PHONES/);
+  });
+});
+
+describe('SMS_SENDERS', () => {
+  it('lit les expéditeurs, noms et numéros', () => {
+    expect([...parseSmsSenders(' +32:32460000001, +33:ROPE ')]).toEqual([['+32', '32460000001'], ['+33', 'ROPE']]);
+    expect(parseSmsSenders('').size).toBe(0);
+  });
+
+  it('refuse un format invalide', () => {
+    for (const raw of ['32:ROPE', '+32', '+32:', '+32:RO', '+32:NOM TROP LONG', '+32:+32460000001', '+32:a:b']) {
+      expect(() => parseSmsSenders(raw)).toThrow(/SMS_SENDERS/);
+    }
+    expect(checkEnv(prodEnv({ SMS_SENDERS: 'ROPE' })).errors.join()).toMatch(/SMS_SENDERS/);
+  });
+
+  it('choisit le préfixe le plus long, rien pour un pays fermé', () => {
+    const env = { SMS_SENDERS: '+32:32460000001,+3246:8810,+33:ROPE' };
+    expect(smsSenderFor('+32470000001', env)).toBe('32460000001');
+    expect(smsSenderFor('+32460000009', env)).toBe('8810');
+    expect(smsSenderFor('+491700000000', env)).toBeNull();
+    expect(smsSenderFor('+491700000000', {})).toBe('ROPE');
+    expect(smsSenderFor('+32470000001', { SMS_SENDERS: 'invalide' })).toBeNull();
+  });
+
+  it('avertit si la liste est vide ou si la Belgique a un nom', () => {
+    expect(checkEnv(prodEnv()).warnings.join()).toMatch(/SMS_SENDERS vide/);
+    expect(checkEnv(prodEnv({ SMS_SENDERS: '+32:ROPE' })).warnings.join()).toMatch(/Belgique/);
+    const ok = checkEnv(prodEnv({ SMS_SENDERS: '+32:32460000001,+33:ROPE' }));
+    expect(ok.errors).toEqual([]);
+    expect(ok.warnings.join()).not.toMatch(/SMS_SENDERS/);
   });
 });

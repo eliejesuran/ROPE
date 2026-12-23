@@ -72,6 +72,7 @@ services:
       OTP_BYPASS_ENABLED: "false"
       INFOBIP_BASE_URL: ${INFOBIP_BASE_URL:?INFOBIP_BASE_URL manquant dans .env.production}
       INFOBIP_API_KEY: ${INFOBIP_API_KEY:?INFOBIP_API_KEY manquant dans .env.production}
+      SMS_SENDERS: ${SMS_SENDERS:-}
       ALLOWED_ORIGINS: https://${SITE_DOMAIN:?SITE_DOMAIN manquant dans .env.production}
       REVIEW_ACCOUNTS: ${REVIEW_ACCOUNTS:-}
       MODERATION_ALERT_PHONES: ${MODERATION_ALERT_PHONES:-}
