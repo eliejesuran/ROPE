@@ -126,7 +126,9 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     while (Date.now() < end) {
       try {
         const { conversations } = await bot.api.contacts.conversations();
-        for (const c of conversations) await handle(c);
+        for (const c of conversations) {
+          if (!c.contact_deleted) await handle(c);
+        }
       } catch (err: any) {
         log(`erreur : ${err.message}`);
       }

@@ -4,8 +4,10 @@
  * Double Ratchet message keys are single-use (forward secrecy): a message can
  * only ever be decrypted ONCE. So the plaintext is persisted locally right
  * after the first decryption (or at send time for own messages) and served
- * from here on every subsequent display. The server history is only used to
- * list message metadata and fetch never-seen ciphertexts.
+ * from here on every subsequent display. The server is only used to fetch
+ * never-seen ciphertexts: sender and date are stored too, so the history stays
+ * readable offline, and after the contact deletes their account (the server
+ * then erases its copy, the received messages stay on this phone).
  *
  * Storage: one JSON file per conversation in the app's document directory,
  * encrypted with AES-256-GCM under a device-local key held in SecureStore.
@@ -23,6 +25,19 @@ const STORE_DIR = `${FileSystem.documentDirectory}msgstore/`;
 interface StoredMessage {
   p: string;             // plaintext
   exp?: string | null;   // expires_at ISO — pruned locally once past
+  s?: string;            // sender_id  ┐ absent from entries written before
+  t?: string;            // sent_at ISO ┘ these fields existed (see rememberMeta)
+}
+
+export interface MessageMeta {
+  id: string;
+  sender_id: string;
+  sent_at: string;
+}
+
+export interface HistoryMessage extends MessageMeta {
+  plaintext: string;
+  expires_at: string | null;
 }
 
 type ConvStore = Record<string, StoredMessage>; // messageId → entry
@@ -40,7 +55,7 @@ function withFileLock(convId: string, fn: () => Promise<void>): Promise<void> {
 }
 
 // Promesse EN VOL mémoïsée (même raison que secureFiles.ts) : à l'ouverture
-// d'une conversation, la boucle loadMessages() et le handler socket écrivent
+// d'une conversation, la boucle loadMissed() et le handler socket écrivent
 // du clair en concurrence. Sur une installation neuve, deux clés générées =
 // un clair définitivement illisible, car sa clé Double Ratchet est déjà
 // consommée et le message ne peut pas être re-déchiffré.
@@ -142,11 +157,45 @@ export async function setPlaintext(
   convId: string,
   msgId: string,
   plaintext: string,
-  expiresAt?: string | null
+  expiresAt?: string | null,
+  meta?: { senderId: string; sentAt: string }
 ): Promise<void> {
   const store = await loadConvStore(convId);
-  store[msgId] = { p: plaintext, ...(expiresAt ? { exp: expiresAt } : {}) };
+  store[msgId] = {
+    p: plaintext,
+    ...(expiresAt ? { exp: expiresAt } : {}),
+    ...(meta ? { s: meta.senderId, t: meta.sentAt } : {}),
+  };
   await persistConvStore(convId);
+}
+
+/**
+ * Adds sender and date to entries that lack them (written by an older version),
+ * while the server still knows them. One disk write at most.
+ */
+export async function rememberMeta(convId: string, messages: MessageMeta[]): Promise<void> {
+  const store = await loadConvStore(convId);
+  let changed = false;
+  for (const m of messages) {
+    const entry = store[m.id];
+    if (!entry || (entry.s && entry.t)) continue;
+    entry.s = m.sender_id;
+    entry.t = m.sent_at;
+    changed = true;
+  }
+  if (changed) await persistConvStore(convId);
+}
+
+/** Everything readable on this phone for a conversation, oldest first. */
+export async function getHistory(convId: string): Promise<HistoryMessage[]> {
+  const store = await loadConvStore(convId);
+  const now = Date.now();
+  return Object.entries(store)
+    .filter(([, e]) => e.s && e.t && !(e.exp && new Date(e.exp).getTime() <= now))
+    .map(([id, e]) => ({
+      id, sender_id: e.s!, sent_at: e.t!, plaintext: e.p, expires_at: e.exp ?? null,
+    }))
+    .sort((a, b) => new Date(a.sent_at).getTime() - new Date(b.sent_at).getTime());
 }
 
 /** Deletes one conversation's local history (e.g. conversation removal). */

@@ -5,24 +5,70 @@ async function getToken(): Promise<string | null> {
   return SecureStore.getItemAsync('auth_token');
 }
 
+/**
+ * `transient` : l'échec vient du réseau ou d'un serveur momentanément
+ * indisponible, la même requête peut réussir plus tard. Un refus du serveur
+ * (403, 404…) ne l'est pas : réessayer ne servirait à rien.
+ */
+export class ApiError extends Error {
+  constructor(message: string, readonly transient: boolean) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export function isTransient(err: unknown): boolean {
+  return (err as ApiError)?.transient === true;
+}
+
+const OFFLINE     = 'Pas de connexion. Vérifiez votre réseau, puis réessayez.';
+const UNAVAILABLE = 'Le serveur ne répond pas. Réessayez dans un instant.';
+
+// Une lecture lancée juste avant le retour du réseau peut rester pendue une
+// minute (délai d'iOS). Seules les lectures sont coupées : abandonner un envoi
+// ne dirait pas si le serveur l'a reçu.
+const READ_TIMEOUT_MS = 15000;
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
   const token = await getToken();
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
+  const isRead  = !options.method || options.method === 'GET';
+  const abort   = isRead ? new AbortController() : null;
+  const timeout = abort ? setTimeout(() => abort.abort(), READ_TIMEOUT_MS) : undefined;
 
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request failed');
-  return data;
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE_URL}${path}`, {
+        ...options,
+        ...(abort ? { signal: abort.signal } : {}),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...options.headers,
+        },
+      });
+    } catch {
+      throw new ApiError(OFFLINE, true);
+    }
+
+    let data: any;
+    try {
+      data = await res.json();
+    } catch {
+      // Réponse coupée en route, ou page d'erreur du proxy (backend arrêté)
+      throw new ApiError(UNAVAILABLE, true);
+    }
+    if (!res.ok) {
+      throw new ApiError(data.error || 'Request failed', res.status >= 500 || res.status === 429);
+    }
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────

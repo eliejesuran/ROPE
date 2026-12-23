@@ -70,7 +70,10 @@ router.post('/find', async (req, res) => {
 
 /**
  * GET /api/contacts/conversations
- * Returns all conversations for the current user
+ * Returns all conversations for the current user.
+ * Un contact qui a supprimé son compte reste listé avec contact_deleted = true
+ * (nom et numéro déjà anonymisés) : les messages reçus restent sur le téléphone
+ * du correspondant, qui doit pouvoir les relire et les supprimer.
  */
 router.get('/conversations', async (req, res) => {
   try {
@@ -80,6 +83,7 @@ router.get('/conversations', async (req, res) => {
               u.display_name,
               u.phone_last4,
               u.public_key,
+              (u.deleted_at IS NOT NULL) AS contact_deleted,
               (SELECT ciphertext FROM messages m
                WHERE m.conversation_id = c.id AND m.deleted_at IS NULL
                ORDER BY sent_at DESC LIMIT 1) as last_ciphertext,
@@ -92,7 +96,6 @@ router.get('/conversations', async (req, res) => {
          ELSE c.participant_a
        END
        WHERE (c.participant_a = $1 OR c.participant_b = $1)
-         AND u.deleted_at IS NULL
        ORDER BY last_message_at DESC NULLS LAST`,
       [req.userId]
     );

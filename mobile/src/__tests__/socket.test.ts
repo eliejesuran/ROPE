@@ -219,6 +219,37 @@ describe('hygiène des écouteurs', () => {
   });
 });
 
+describe('abonnement avant que le socket n\'existe', () => {
+  // Cas réel : la liste s'affiche juste après la connexion, ou l'app démarre
+  // hors ligne. L'abonnement était perdu en silence.
+  it('messages et rattrapage sont branchés dès la création du socket', async () => {
+    const m = load();
+    await m.store.setItemAsync('auth_token', 'jeton-de-test');
+    const recu: any[] = [];
+    let rattrapages = 0;
+    m.socket.onNewMessage(msg => recu.push(msg));
+    m.socket.onReconnect(() => { rattrapages++; });
+
+    const { pending, s } = await start(m);
+    s.__connect();
+    await pending;
+    s.__fire('message:new', { id: 'm1' });
+
+    expect(recu).toEqual([{ id: 'm1' }]);
+    expect(rattrapages).toBe(1);
+  });
+
+  it('un abonnement retiré n\'est pas rebranché', async () => {
+    const m = load();
+    await m.store.setItemAsync('auth_token', 'jeton-de-test');
+    m.socket.onNewMessage(() => {});
+    m.socket.offNewMessage();
+
+    const { s } = await start(m);
+    expect(s.__listenerCount('message:new')).toBe(0);
+  });
+});
+
 describe('retour au premier plan', () => {
   it('relance la connexion quand l\'app redevient active et que le socket est coupé', async () => {
     const m = await connected();

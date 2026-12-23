@@ -90,6 +90,22 @@ describe('DELETE /api/account — purge complète', () => {
     expect(after.rows[0]).toEqual({ keys: 0, opks: 0, tokens: 0, sessions: 0 });
   });
 
+  it('refuse un message adressé à un compte supprimé, sans rien stocker', async () => {
+    const { a, b, convId } = await setupConversation();
+    await request(app).delete('/api/account').set('Authorization', `Bearer ${a.token}`);
+
+    const res = await request(app)
+      .post('/api/messages')
+      .set('Authorization', `Bearer ${b.token}`)
+      .send({ conversationId: convId, ciphertext: 'dHJvcC10YXJk', iv: 'aXY=' });
+
+    expect(res.status).toBe(403);
+    const { rows } = await pool.query(
+      'SELECT COUNT(*)::int AS n FROM messages WHERE conversation_id = $1', [convId]
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
   it('supprime les messages reçus par le compte, et efface le contenu des messages envoyés', async () => {
     const { a, b, convId } = await setupConversation();
 

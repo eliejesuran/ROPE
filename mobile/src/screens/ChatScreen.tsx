@@ -5,7 +5,7 @@ import {
   ActivityIndicator, AppState, Modal,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { api } from '../services/api';
+import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
 import {
   decryptMessage,
@@ -15,7 +15,11 @@ import {
 } from '../services/crypto';
 import { ensureSession } from '../services/session';
 import { mergePage, upsertMessage, sameList } from '../services/messageList';
-import { getPlaintext, setPlaintext } from '../services/messageStore';
+import {
+  getPlaintext, setPlaintext, getHistory, rememberMeta, deleteConversationStore,
+} from '../services/messageStore';
+import { createCatchUp, fetchMissed, type CatchUp } from '../services/catchUp';
+import { contactLabel } from '../services/contact';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
 const TTL_OPTIONS: Array<{ label: string; value: number | null }> = [
@@ -44,6 +48,7 @@ interface Props {
     display_name: string | null;
     phone_last4: string;
     public_key: string;
+    contact_deleted?: boolean;
   };
   onBack: () => void;
 }
@@ -88,6 +93,9 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   const identityRecheckDone = useRef(false);       // one identity re-check per mount
   const identityRecheckRef = useRef<(() => void) | null>(null);
   const convId = conversation.conversation_id;
+  // Compte supprimé : plus de clés ni de messages côté serveur. L'historique
+  // déjà déchiffré reste sur ce téléphone, en lecture seule.
+  const contactDeleted = conversation.contact_deleted === true;
 
   // Resolve one message to plaintext.
   // DR keys are single-use (forward secrecy): a message decrypts exactly ONCE,
@@ -114,7 +122,8 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       } else {
         plaintext = await decryptMessage(msg.ciphertext, msg.iv, convId);
       }
-      await setPlaintext(convId, msg.id, plaintext, msg.expires_at);
+      await setPlaintext(convId, msg.id, plaintext, msg.expires_at,
+        { senderId: msg.sender_id, sentAt: msg.sent_at });
       return { ...msg, plaintext };
     } catch {
       // Lost a race: a concurrent path (socket vs catch-up fetch) may have
@@ -141,39 +150,49 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     return run;
   }, [decryptOnce]);
 
-  // Coalesced: reconnect + foreground can both request a reload at once —
-  // a single in-flight pass serves both callers.
-  const loadInFlight = useRef<Promise<void> | null>(null);
+  // Merge: keep what isn't in this page (live arrivals, older pages), never
+  // downgrade a decrypted message to an error, restore chronological order
+  const showMessages = useCallback((page: Message[]) => {
+    setMessages(prev => {
+      const merged = mergePage(prev, page);
+      return sameList(merged, prev) ? prev : merged;
+    });
+  }, []);
 
-  const loadMessages = useCallback(() => {
-    if (loadInFlight.current) return loadInFlight.current;
-    loadInFlight.current = (async () => {
-      try {
-        const { messages: raw } = await api.messages.get(convId);
-        if (raw.length < 50) setHasMore(false);
-        const decrypted: Message[] = [];
-        for (const msg of raw) {
-          decrypted.push(await decrypt(msg));
-        }
-        // Merge: keep what isn't in this page (live arrivals, older pages), never
-        // downgrade a decrypted message to an error, restore chronological order
-        setMessages(prev => {
-          const merged = mergePage(prev, decrypted);
-          return sameList(merged, prev) ? prev : merged;
-        });
-      } catch (err: any) {
-        console.error('Failed to load messages', err.message);
-      } finally {
-        setLoading(false);
-        loadInFlight.current = null;
+  // What this phone already knows, without waiting for the network
+  const loadLocal = useCallback(async () => {
+    const local = await getHistory(convId).catch(() => []);   // never blocks the session
+    if (local.length === 0) return;
+    showMessages(local.map(m => ({ ...m, ciphertext: '', iv: '' })));
+    setLoading(false);
+  }, [convId, showMessages]);
+
+  // One catch-up pass. Throws when the server can't be reached: createCatchUp
+  // decides when to run it, and retries it (services/catchUp.ts).
+  const loadMissed = useCallback(async () => {
+    try {
+      const { messages: raw, reachedStart } = await fetchMissed<Message>(
+        async before => (await api.messages.get(convId, before)).messages,
+        await getHistory(convId),
+      );
+      if (reachedStart) setHasMore(false);
+      const decrypted: Message[] = [];
+      for (const msg of raw) {
+        decrypted.push(await decrypt(msg));
       }
-    })();
-    return loadInFlight.current;
-  }, [convId, decrypt]);
+      await rememberMeta(convId, raw);
+      showMessages(decrypted);
+    } catch (err: any) {
+      console.warn('Failed to load messages', err.message);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, [convId, decrypt, showMessages]);
 
   // Pagination: fetch the previous page when the user scrolls to the top
   const loadOlder = useCallback(async () => {
-    if (loadingOlder.current || !hasMore || messages.length === 0) return;
+    if (contactDeleted || loadingOlder.current || !hasMore || messages.length === 0) return;
     loadingOlder.current = true;
     try {
       const { messages: raw } = await api.messages.get(convId, messages[0].sent_at);
@@ -183,19 +202,21 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       for (const msg of raw) {
         older.push(await decrypt(msg));
       }
+      await rememberMeta(convId, raw);
       suppressAutoScroll.current = true;
       setMessages(prev => {
         const have = new Set(prev.map(m => m.id));
         return [...older.filter(o => !have.has(o.id)), ...prev];
       });
     } catch (err: any) {
-      console.error('Failed to load older messages', err.message);
+      console.warn('Failed to load older messages', err.message);
     } finally {
       loadingOlder.current = false;
     }
-  }, [convId, decrypt, hasMore, messages]);
+  }, [convId, contactDeleted, decrypt, hasMore, messages]);
 
   // ── Session establishment (X3DH + DR) — includes the reset protocol ───────
+  const sessionFailed = useRef(false);   // to retry once the network is back
   const establishSession = useCallback(async () => {
     // Identity check: if the contact's IK changed (reinstall / new device),
     // our ratchet can never re-synchronise — tear it down and re-handshake.
@@ -220,14 +241,29 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       const myIkPub = (await SecureStore.getItemAsync('ik_pub'))!;
       await ensureSession(convId, user!.id, conversation.contact_id, myIkPub, api.keys);
       setDrReady(await drCanSend(convId));
+      sessionFailed.current = false;
       setKeyStatus('ready');
     } catch (err: any) {
-      console.error('[X3DH] Session establishment failed', err.message);
+      console.warn('[X3DH] Session establishment failed', err.message);
+      sessionFailed.current = true;
       setKeyStatus('error');
     }
   }, [convId, conversation.contact_id, user]);
 
   useEffect(() => {
+    if (contactDeleted) {
+      loadLocal().finally(() => setLoading(false));
+      return;
+    }
+
+    const catchUp: CatchUp = createCatchUp(loadMissed, isTransient);
+    // Network back: a session that could not be established offline comes first,
+    // messages can't be decrypted without it
+    const resume = async () => {
+      if (sessionFailed.current) await establishSession();
+      await catchUp.request();
+    };
+
     identityRecheckDone.current = false;
     // A fresh message we couldn't decrypt while the conversation is open can
     // mean the peer rebuilt the session (reinstall, new identity, or a new
@@ -241,14 +277,15 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       (async () => {
         try {
           await establishSession();
-          await loadMessages();
+          await catchUp.request();
         } catch { /* offline — ignore */ }
       })();
     };
 
     (async () => {
+      await loadLocal();
       await establishSession();
-      await loadMessages();
+      await catchUp.request();
     })();
 
     onNewMessage(async (msg: any) => {
@@ -263,7 +300,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         expires_at:     msg.expiresAt ?? msg.expires_at ?? null,
       };
       const decrypted = await decrypt(normalised);
-      // Dedup with loadMessages; an error placeholder is upgraded, never the reverse
+      // Dedup with loadMissed; an error placeholder is upgraded, never the reverse
       setMessages(prev => upsertMessage(prev, decrypted));
       getSocket()?.emit('message:read', { messageId: msg.id, conversationId: convId });
     });
@@ -272,20 +309,21 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     // Expo Go — messages sent meanwhile only exist on the server. Refetch on
     // reconnect/foreground + a light poll while the conversation is open;
     // the local store makes each pass cheap and idempotent (cache hits).
-    onReconnect(() => { loadMessages(); });
+    onReconnect(resume);
     const appStateSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') loadMessages();
+      if (state === 'active') resume();
     });
     // Filet de sécurité seulement : le socket livre les messages en temps réel.
     // On ne rafraîchit par polling que lorsque le socket est déconnecté, pour
     // ne pas consommer le quota de requêtes à chaque ouverture de conversation.
     const pollId = setInterval(() => {
-      if (!getSocket()?.connected) loadMessages();
+      if (!getSocket()?.connected) catchUp.request();
     }, 8000);
     // 🔥 countdowns are computed at render time — tick to refresh them
     const tickId = setInterval(() => setTick(t => t + 1), 30000);
 
     return () => {
+      catchUp.stop();
       offNewMessage();
       offReconnect();
       appStateSub.remove();
@@ -298,10 +336,11 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   const contactId = conversation.contact_id;
 
   useEffect(() => {
+    if (contactDeleted) return;
     api.moderation.blockedIds()
       .then(ids => setBlocked(ids.includes(contactId)))
       .catch(() => {});
-  }, [contactId]);
+  }, [contactId, contactDeleted]);
 
   const toggleBlock = () => {
     if (blocked) {
@@ -336,15 +375,38 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     }
   };
 
+  // Compte supprimé : le serveur n'a plus rien, tout est sur ce téléphone.
+  // Sans historique local, la liste n'affiche plus la conversation.
+  const confirmDeleteConversation = () => {
+    Alert.alert(
+      'Supprimer la conversation ?',
+      'Les messages seront effacés de ce téléphone. Cette action est irréversible.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteConversationStore(convId);
+            await wipeConversationCrypto(convId);
+            onBack();
+          },
+        },
+      ]
+    );
+  };
+
   const openContactMenu = () => {
     Alert.alert(
-      conversation.display_name || `+·······${conversation.phone_last4}`,
+      contactLabel(conversation),
       undefined,
       [
         { text: 'Signaler', onPress: () => setReportOpen(true) },
-        blocked
-          ? { text: 'Débloquer', onPress: toggleBlock }
-          : { text: 'Bloquer', style: 'destructive', onPress: toggleBlock },
+        contactDeleted
+          ? { text: 'Supprimer la conversation', style: 'destructive', onPress: confirmDeleteConversation }
+          : blocked
+            ? { text: 'Débloquer', onPress: toggleBlock }
+            : { text: 'Bloquer', style: 'destructive', onPress: toggleBlock },
         { text: 'Annuler', style: 'cancel' },
       ]
     );
@@ -363,14 +425,15 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       const { id, sentAt, expiresAt } = await api.messages.send(convId, ciphertext, iv, ratchetHeader, expiresIn);
       // Own messages can never be re-decrypted (sending-chain key) — persist
       // before any reload can look them up, or they'd show as "other device"
-      await setPlaintext(convId, id, text, expiresAt).catch(() => {});
-      setMessages(prev => [...prev, {
+      await setPlaintext(convId, id, text, expiresAt, { senderId: user!.id, sentAt }).catch(() => {});
+      // upsert: a catch-up pass may already have listed it
+      setMessages(prev => upsertMessage(prev, {
         id, sender_id: user!.id,
         ciphertext, iv, ratchet_header: ratchetHeader, sent_at: sentAt,
         expires_at: expiresAt, plaintext: text,
-      }]);
+      }));
     } catch (err: any) {
-      Alert.alert('Échec', err.message);
+      Alert.alert('Message non envoyé', err.message);
       setInput(text);
     } finally {
       setSending(false);
@@ -412,16 +475,17 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         </TouchableOpacity>
         <View style={styles.headerInfo}>
           <Text style={styles.headerName}>
-            {conversation.display_name || `+·······${conversation.phone_last4}`}
+            {contactLabel(conversation)}
           </Text>
           <Text style={styles.headerSub}>
-            {keyStatus === 'establishing' ? '🔄 Chiffrement en cours…'
+            {contactDeleted ? 'Historique conservé sur ce téléphone'
+              : keyStatus === 'establishing' ? '🔄 Chiffrement en cours…'
               : keyStatus === 'error'      ? '⚠️ Chiffrement non établi'
               : !drReady                   ? '⏳ En attente du premier message…'
               :                             '🔒 Chiffré de bout en bout (Double Ratchet)'}
           </Text>
         </View>
-        {keyStatus === 'establishing' && (
+        {!contactDeleted && keyStatus === 'establishing' && (
           <ActivityIndicator color="#4f9eff" size="small" style={{ marginRight: 4 }} />
         )}
         <TouchableOpacity
@@ -435,6 +499,13 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       </View>
 
       {/* Statut */}
+      {contactDeleted && (
+        <View style={[styles.statusBanner, styles.statusBannerWarn]}>
+          <Text style={styles.statusText}>
+            Ce contact a supprimé son compte. Vous pouvez relire vos messages, mais plus lui écrire.
+          </Text>
+        </View>
+      )}
       {blocked && (
         <View style={[styles.statusBanner, styles.statusBannerWarn]}>
           <Text style={styles.statusText}>
@@ -442,7 +513,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
           </Text>
         </View>
       )}
-      {keyStatus === 'establishing' && (
+      {!contactDeleted && keyStatus === 'establishing' && (
         <View style={styles.statusBanner}>
           <Text style={styles.statusText}>
             Établissement du chiffrement de bout en bout…
@@ -497,7 +568,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       }
 
       {/* Input */}
-      <View style={styles.inputBar}>
+      {!contactDeleted && <View style={styles.inputBar}>
         <TouchableOpacity
           style={styles.ttlBtn}
           onPress={() => setTtlIndex(i => (i + 1) % TTL_OPTIONS.length)}
@@ -534,7 +605,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
             : <Text style={styles.sendBtnText}>↑</Text>
           }
         </TouchableOpacity>
-      </View>
+      </View>}
 
       {/* Choix du motif de signalement */}
       <Modal

@@ -17,7 +17,10 @@ function initWebSocket(server) {
     // Même liste que l'API REST (ALLOWED_ORIGINS). L'app mobile n'envoie pas
     // d'Origin : seuls les navigateurs sont concernés.
     cors: { origin: allowedOrigins(), methods: ['GET', 'POST'] },
-    pingTimeout: 60000,
+    // Un téléphone qui perd le réseau sans fermer sa connexion passe pour « en
+    // ligne » pendant pingInterval + pingTimeout, et ne reçoit alors AUCUNE
+    // notification push (messagesController). 45 s au pire, au lieu de 85.
+    pingTimeout: 20000,
     pingInterval: 25000,
   });
 

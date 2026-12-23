@@ -34,6 +34,10 @@ export async function connectSocket(): Promise<Socket> {
     timeout: 10000,
   });
   socket = s;
+  // Un écran a pu s'abonner avant que le socket n'existe (premier affichage
+  // après la connexion, démarrage hors ligne)
+  if (newMessageCb) s.on('message:new', newMessageCb);
+  if (reconnectCb)  s.on('connect', reconnectCb);
 
   // Handler permanent : 'connect_error' est réémis à CHAQUE tentative de
   // reconnexion, pas seulement à la première. Seule une erreur
@@ -85,13 +89,18 @@ export function disconnectSocket() {
   socket = null;
 }
 
+// Les abonnements sont gardés ici, pas seulement sur le socket : ils sont
+// rebranchés sur chaque nouveau socket (voir connectSocket).
+let newMessageCb: ((msg: any) => void) | null = null;
+
 export function onNewMessage(callback: (msg: any) => void) {
-  if (!socket) return;
-  socket.off('message:new');
-  socket.on('message:new', callback);
+  offNewMessage();
+  newMessageCb = callback;
+  socket?.on('message:new', callback);
 }
 
 export function offNewMessage() {
+  newMessageCb = null;
   socket?.off('message:new');
 }
 

@@ -1,13 +1,16 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity,
-  StyleSheet, RefreshControl, TextInput, Alert,
+  StyleSheet, RefreshControl, TextInput, Alert, AppState,
 } from 'react-native';
-import { api } from '../services/api';
+import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
 import { wipeAllCryptoState } from '../services/crypto';
-import { wipeMessageStore } from '../services/messageStore';
-import { onNewMessage } from '../services/socket';
+import { wipeMessageStore, getHistory } from '../services/messageStore';
+import { onNewMessage, offNewMessage, onReconnect, offReconnect } from '../services/socket';
+import { createCatchUp, type CatchUp } from '../services/catchUp';
+import { shareExport } from '../services/dataExport';
+import { contactLabel } from '../services/contact';
 import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
 
 interface Conversation {
@@ -18,6 +21,15 @@ interface Conversation {
   public_key: string;
   last_ciphertext: string | null;
   last_message_at: string | null;
+  contact_deleted?: boolean;
+}
+
+// Compte supprimé : la conversation ne vaut que par ce qui reste sur ce
+// téléphone. Sans historique local (jamais lu ici, ou supprimé), on la masque.
+async function withoutEmptyDeleted(list: Conversation[]): Promise<Conversation[]> {
+  const kept = await Promise.all(list.map(async c =>
+    !c.contact_deleted || (await getHistory(c.conversation_id)).length > 0));
+  return list.filter((_, i) => kept[i]);
 }
 
 interface Props {
@@ -30,25 +42,43 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [searchPhone, setSearchPhone] = useState('');
   const [searching, setSearching] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const catchUpRef = useRef<CatchUp | null>(null);
 
   const loadConversations = useCallback(async () => {
     try {
       const { conversations } = await api.contacts.conversations();
-      setConversations(conversations);
+      setConversations(await withoutEmptyDeleted(conversations));
+      setOffline(false);
     } catch (err: any) {
-      console.error('Failed to load conversations', err.message);
+      console.warn('Failed to load conversations', err.message);
+      setOffline(isTransient(err));
+      throw err;
     }
   }, []);
 
   useEffect(() => {
-    loadConversations();
-    // Refresh list when a new message arrives
-    onNewMessage(() => loadConversations());
-  }, []);
+    const catchUp = createCatchUp(loadConversations, isTransient);
+    catchUpRef.current = catchUp;
+    catchUp.request();
+    // Refresh the list on a new message, and whenever the socket or the app
+    // comes back: what arrived meanwhile was never delivered live
+    onNewMessage(() => { catchUp.request(); });
+    onReconnect(() => { catchUp.request(); });
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') catchUp.request();
+    });
+    return () => {
+      catchUp.stop();
+      offNewMessage();
+      offReconnect();
+      appStateSub.remove();
+    };
+  }, [loadConversations]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await loadConversations();
+    await catchUpRef.current?.request();
     setRefreshing(false);
   };
 
@@ -83,15 +113,16 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
     <TouchableOpacity style={styles.item} onPress={() => onOpenConversation(item)}>
       <View style={styles.avatar}>
         <Text style={styles.avatarText}>
-          {(item.display_name || `···${item.phone_last4}`)[0].toUpperCase()}
+          {item.contact_deleted ? '–' : (item.display_name || `···${item.phone_last4}`)[0].toUpperCase()}
         </Text>
       </View>
       <View style={styles.itemContent}>
         <Text style={styles.itemName}>
-          {item.display_name || `+·······${item.phone_last4}`}
+          {contactLabel(item)}
         </Text>
         <Text style={styles.itemPreview} numberOfLines={1}>
-          {item.last_ciphertext ? '🔒 Message chiffré' : 'Démarrer la conversation'}
+          {item.contact_deleted ? 'Historique conservé sur ce téléphone'
+            : item.last_ciphertext ? '🔒 Message chiffré' : 'Démarrer la conversation'}
         </Text>
       </View>
       {item.last_message_at && (
@@ -106,15 +137,7 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
 
   const handleExport = async () => {
     try {
-      const data = await api.account.export();
-      const convCount = data.conversations.length;
-      const totalMsgs = data.conversations.reduce((s, c) => s + c.messageCount, 0);
-      Alert.alert(
-        'Export RGPD (Art. 20)',
-        `Compte créé le : ${new Date(data.user.createdAt).toLocaleDateString('fr-BE')}\n` +
-        `Conversations : ${convCount}\nMessages envoyés : ${totalMsgs}\n\n${data.note}`,
-        [{ text: 'OK' }]
-      );
+      await shareExport(await api.account.export());
     } catch (err: any) {
       Alert.alert('Erreur', err.message);
     }
@@ -133,7 +156,7 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
           onPress: () => {
             Alert.alert(
               'Supprimer le compte ?',
-              'Toutes vos données seront effacées définitivement (RGPD). Cette action est irréversible.',
+              'Toutes vos données seront effacées définitivement (RGPD). Les messages déjà reçus par vos contacts restent sur leurs téléphones. Cette action est irréversible.',
               [
                 { text: 'Annuler', style: 'cancel' },
                 {
@@ -200,9 +223,13 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
         }
         ListEmptyComponent={
           <View style={styles.empty}>
-            <Text style={styles.emptyText}>Aucune conversation.</Text>
+            <Text style={styles.emptyText}>
+              {offline ? 'Pas de connexion.' : 'Aucune conversation.'}
+            </Text>
             <Text style={styles.emptyHint}>
-              Ajoutez un contact en entrant son numéro ci-dessus.
+              {offline
+                ? 'Vos conversations s\'afficheront au retour du réseau.'
+                : 'Ajoutez un contact en entrant son numéro ci-dessus.'}
             </Text>
           </View>
         }

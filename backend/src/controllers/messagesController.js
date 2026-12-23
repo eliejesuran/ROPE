@@ -37,13 +37,14 @@ exports.sendMessage = async (req, res) => {
       ? conv.participant_b
       : conv.participant_a;
 
-    // Blocage dans un sens ou dans l'autre, ou destinataire suspendu : le
-    // message n'est pas acheminé (même réponse, rien ne trahit la suspension)
+    // Blocage dans un sens ou dans l'autre, destinataire suspendu ou compte
+    // supprimé : le message n'est ni stocké ni acheminé (même réponse, rien ne
+    // trahit la suspension)
     const { rows: blockRows } = await pool.query(
       `SELECT 1 FROM blocks
        WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)
        UNION ALL
-       SELECT 1 FROM users WHERE id = $2 AND suspended_at IS NOT NULL
+       SELECT 1 FROM users WHERE id = $2 AND (suspended_at IS NOT NULL OR deleted_at IS NOT NULL)
        LIMIT 1`,
       [senderId, recipientId]
     );

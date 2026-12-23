@@ -3,6 +3,7 @@
  * Une instance de ce module = un appareil (voir helpers/device.ts).
  */
 export const documentDirectory = 'file:///doc/';
+export const cacheDirectory    = 'file:///cache/';
 
 const disk = new Map<string, string>();
 

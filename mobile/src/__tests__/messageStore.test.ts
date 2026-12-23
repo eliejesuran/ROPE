@@ -53,7 +53,7 @@ describe('lecture / écriture', () => {
   /**
    * Cas critique : sur une installation neuve, la clé du store n'existe pas
    * encore. Chemin réel — à l'ouverture d'une conversation, la boucle
-   * loadMessages() et le handler socket écrivent du clair en concurrence. Un
+   * loadMissed() et le handler socket écrivent du clair en concurrence. Un
    * clair perdu ici est irrécupérable : la clé Double Ratchet du message a
    * déjà été consommée.
    */
@@ -147,6 +147,51 @@ describe('messages éphémères', () => {
   it('un message sans expiration n\'est jamais purgé', async () => {
     await device.messageStore.setPlaintext(CONV, 'm1', 'permanent', null);
     expect(await restartDevice(device).messageStore.getPlaintext(CONV, 'm1')).toBe('permanent');
+  });
+});
+
+/**
+ * L'historique doit rester lisible sans le serveur : hors ligne, et après que le
+ * contact a supprimé son compte (le serveur efface alors tout son côté).
+ */
+describe('historique autonome (sans le serveur)', () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 11, 23, 20, min)).toISOString();
+
+  it('rend expéditeur, date et texte, du plus ancien au plus récent, après redémarrage', async () => {
+    await device.messageStore.setPlaintext(CONV, 'm2', 'réponse', null, { senderId: 'bob',   sentAt: at(2) });
+    await device.messageStore.setPlaintext(CONV, 'm1', 'bonjour', null, { senderId: 'alice', sentAt: at(1) });
+
+    expect(await restartDevice(device).messageStore.getHistory(CONV)).toEqual([
+      { id: 'm1', sender_id: 'alice', sent_at: at(1), plaintext: 'bonjour', expires_at: null },
+      { id: 'm2', sender_id: 'bob',   sent_at: at(2), plaintext: 'réponse', expires_at: null },
+    ]);
+  });
+
+  it('complète les messages d\'une ancienne version, sans toucher au texte', async () => {
+    await device.messageStore.setPlaintext(CONV, 'm1', 'ancien');
+    expect(await device.messageStore.getHistory(CONV)).toEqual([]);
+
+    await device.messageStore.rememberMeta(CONV, [
+      { id: 'm1',      sender_id: 'bob', sent_at: at(1) },
+      { id: 'inconnu', sender_id: 'bob', sent_at: at(2) },   // jamais déchiffré ici
+    ]);
+
+    const history = await restartDevice(device).messageStore.getHistory(CONV);
+    expect(history.map(m => [m.id, m.sender_id, m.plaintext])).toEqual([['m1', 'bob', 'ancien']]);
+  });
+
+  it('ne rend pas un éphémère expiré', async () => {
+    const meta = { senderId: 'bob', sentAt: at(1) };
+    await device.messageStore.setPlaintext(CONV, 'm1', 'périmé', agoHours(1), meta);
+    await device.messageStore.setPlaintext(CONV, 'm2', 'valide', inHours(1),  meta);
+    expect((await device.messageStore.getHistory(CONV)).map(m => m.id)).toEqual(['m2']);
+  });
+
+  it('est vide après suppression de la conversation', async () => {
+    await device.messageStore.setPlaintext(CONV, 'm1', 'x', null, { senderId: 'bob', sentAt: at(1) });
+    await device.messageStore.deleteConversationStore(CONV);
+    expect(await device.messageStore.getHistory(CONV)).toEqual([]);
+    expect(await restartDevice(device).messageStore.getHistory(CONV)).toEqual([]);
   });
 });
 

@@ -132,7 +132,22 @@ describe('GET /api/contacts/conversations', () => {
     expect(res.body.conversations[0].phone_last4).toBe('2222');
   });
 
-  it('does not show deleted users in the list', async () => {
+  it('signale un contact actif avec contact_deleted = false', async () => {
+    const res = await request(app)
+      .get('/api/contacts/conversations')
+      .set('Authorization', `Bearer ${userA.token}`);
+
+    expect(res.body.conversations[0].contact_deleted).toBe(false);
+  });
+
+  // Les messages reçus restent sur le téléphone du correspondant : la
+  // conversation doit rester accessible, sans rien révéler du compte supprimé.
+  it('garde la conversation d\'un compte supprimé, anonymisée', async () => {
+    await request(app)
+      .patch('/api/account/display-name')
+      .set('Authorization', `Bearer ${userB.token}`)
+      .send({ displayName: 'Bob' });
+
     await request(app)
       .delete('/api/account')
       .set('Authorization', `Bearer ${userB.token}`);
@@ -142,7 +157,14 @@ describe('GET /api/contacts/conversations', () => {
       .set('Authorization', `Bearer ${userA.token}`);
 
     expect(res.status).toBe(200);
-    expect(res.body.conversations).toHaveLength(0);
+    expect(res.body.conversations).toHaveLength(1);
+    expect(res.body.conversations[0]).toMatchObject({
+      contact_deleted: true,
+      display_name: null,
+      phone_last4: '****',
+      public_key: '',
+      last_ciphertext: null,
+    });
   });
 
   it('requires authentication', async () => {

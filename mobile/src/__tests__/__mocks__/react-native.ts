@@ -1,7 +1,9 @@
 /**
- * Mock minimal de react-native — socket.ts n'en utilise qu'AppState, pour
- * relancer la connexion au retour au premier plan.
+ * Mock minimal de react-native : AppState (socket.ts, pour relancer la connexion
+ * au retour au premier plan) et Platform (dataExport.ts).
  */
+export const Platform = { OS: 'ios' };
+
 type Listener = (state: string) => void;
 
 const listeners: Listener[] = [];
