@@ -5,6 +5,8 @@ const { authenticate } = require('../middleware/auth');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
 
+const DISPLAY_NAME_MAX = 30;
+
 router.use(authenticate);
 
 // GDPR: full account deletion
@@ -135,14 +137,26 @@ router.get('/export', async (req, res) => {
   }
 });
 
-// Update display name (optional)
+// Nom affiché aux contacts, facultatif : null l'efface
 router.patch('/display-name', async (req, res) => {
-  const { displayName } = req.body;
-  if (!displayName || displayName.length > 30) {
-    return res.status(400).json({ error: 'Display name must be 1-30 characters' });
+  try {
+    const { displayName } = req.body || {};
+    // Caractères de contrôle et marques de sens d'écriture (qui permettent
+    // d'afficher un autre nom que celui saisi) retirés
+    const clean = displayName === null ? null : String(displayName ?? '')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean !== null && (typeof displayName !== 'string' || !clean
+        || [...clean].length > DISPLAY_NAME_MAX)) {
+      return res.status(400).json({ error: `Le nom doit compter de 1 à ${DISPLAY_NAME_MAX} caractères` });
+    }
+    await pool.query('UPDATE users SET display_name = $1 WHERE id = $2', [clean, req.userId]);
+    res.json({ success: true, displayName: clean });
+  } catch (err) {
+    logger.error('display-name error', { error: err.message });
+    res.status(500).json({ error: 'Nom non enregistré' });
   }
-  await pool.query('UPDATE users SET display_name = $1 WHERE id = $2', [displayName, req.userId]);
-  res.json({ success: true });
 });
 
 module.exports = router;

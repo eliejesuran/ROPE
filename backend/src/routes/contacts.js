@@ -9,6 +9,11 @@ function deterministicPhoneHash(phone, pepper) {
 }
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
+const { getRedis } = require('../services/redis');
+
+const MATCH_MAX_PER_REQUEST = 250;    // reste sous la limite de 10 ko du corps JSON
+const MATCH_MAX_PER_DAY = 5000;
+const E164_RE = /^\+[1-9]\d{6,14}$/;
 
 router.use(authenticate);
 
@@ -65,6 +70,66 @@ router.post('/find', async (req, res) => {
   } catch (err) {
     logger.error('contacts/find error', { error: err.message });
     res.status(500).json({ error: 'Search failed' });
+  }
+});
+
+/**
+ * POST /api/contacts/match
+ * Body: { phones: ["+32471234567", ...] } (250 au plus)
+ * Synchronisation du carnet d'adresses, à la demande de l'utilisateur : dit
+ * lesquels de ces numéros ont un compte. Ni conversation créée, ni numéro
+ * enregistré ou journalisé : ils sont hachés en mémoire, puis oubliés.
+ *
+ * Plafond par compte et par jour : sans lui, un compte pourrait essayer tous
+ * les numéros d'un pays pour savoir qui utilise ROPE. Redis indisponible :
+ * refus, plutôt qu'une recherche sans limite.
+ */
+router.post('/match', async (req, res) => {
+  try {
+    const { phones } = req.body || {};
+    if (!Array.isArray(phones) || phones.length > MATCH_MAX_PER_REQUEST
+        || !phones.every((p) => typeof p === 'string' && E164_RE.test(p))) {
+      return res.status(400).json({
+        error: `phones : liste de ${MATCH_MAX_PER_REQUEST} numéros E.164 au plus`,
+      });
+    }
+    if (phones.length === 0) return res.json({ matches: [] });
+
+    let used;
+    try {
+      const redis = getRedis();
+      const key = `contacts:match:${req.userId}`;
+      used = await redis.incrBy(key, phones.length);
+      if (used === phones.length) await redis.expire(key, 24 * 60 * 60);
+    } catch (err) {
+      logger.warn('contacts/match : quota indisponible', { error: err.message });
+      return res.status(503).json({ error: 'Synchronisation momentanément indisponible.' });
+    }
+    if (used > MATCH_MAX_PER_DAY) {
+      return res.status(429).json({ error: 'Trop de numéros vérifiés aujourd\'hui. Réessayez demain.' });
+    }
+
+    const phoneByHash = new Map(
+      phones.map((p) => [deterministicPhoneHash(p, process.env.SERVER_PEPPER), p])
+    );
+    const { rows } = await pool.query(
+      `SELECT id, phone_hash, phone_last4, display_name
+       FROM users
+       WHERE phone_hash = ANY($1) AND deleted_at IS NULL AND suspended_at IS NULL AND id != $2`,
+      [[...phoneByHash.keys()], req.userId]
+    );
+
+    res.json({
+      matches: rows.map((u) => ({
+        phone: phoneByHash.get(u.phone_hash),
+        id: u.id,
+        displayName: u.display_name,
+        phoneLast4: u.phone_last4,
+      })),
+    });
+  } catch (err) {
+    logger.error('contacts/match error', { error: err.message });
+    res.status(500).json({ error: 'Synchronisation impossible' });
   }
 });
 

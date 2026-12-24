@@ -196,6 +196,42 @@ describe('PATCH /api/account/display-name', () => {
     expect(res.status).toBe(400);
   });
 
+  it('null efface le nom : la politique de confidentialité le promet', async () => {
+    const { token, user } = await createUserAndLogin(app, '+32471111111');
+    const patch = (displayName) => request(app)
+      .patch('/api/account/display-name')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ displayName });
+
+    await patch('Alice');
+    const res = await patch(null);
+
+    expect(res.status).toBe(200);
+    const { rows } = await pool.query('SELECT display_name FROM users WHERE id = $1', [user.id]);
+    expect(rows[0].display_name).toBeNull();
+  });
+
+  it('retire les caractères invisibles qui déguisent un nom', async () => {
+    const { token } = await createUserAndLogin(app, '+32471111111');
+
+    const res = await request(app)
+      .patch('/api/account/display-name')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ displayName: '  Ali\u202Ece\n\n Dupont ' });
+
+    expect(res.body.displayName).toBe('Ali ce Dupont');
+  });
+
+  it.each([[['Alice']], [{ a: 1 }], [42], [undefined], ['\u202E \n']])(
+    'refuse une valeur qui n\'est pas un nom : %j', async (displayName) => {
+      const { token } = await createUserAndLogin(app, '+32471111111');
+      const res = await request(app)
+        .patch('/api/account/display-name')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ displayName });
+      expect(res.status).toBe(400);
+    });
+
   it('requires authentication', async () => {
     const res = await request(app)
       .patch('/api/account/display-name')
