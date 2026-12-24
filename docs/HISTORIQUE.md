@@ -86,6 +86,9 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | Synchronisation des contacts, sur demande | `phonebook.ts`, `phone.ts`, `backend/src/routes/contacts.js` (`/match`) |
 | Étoiles de 1 à 5 et tri « Récents / ★ Proches » | `affinity.ts`, `components/Stars.tsx` |
 | Ajout d'un contact au format national (`0470 …`) | `phone.ts` |
+| Séparateurs de jour entre les messages (Aujourd'hui, Hier, Lundi, Jeudi 3 décembre) | `dates.ts` (`dayLabel`, `startsNewDay`), `ChatScreen.tsx` |
+| Copier un message : appui long | `ChatScreen.tsx`, `expo-clipboard` |
+| Recherche dans une conversation, sur le téléphone, sans accents ni majuscules ; toucher un résultat y ramène | `search.ts`, `components/MessageSearch.tsx` |
 
 ## Bugs corrigés — audit crypto (12/06/2026) et suites
 

@@ -60,3 +60,6 @@ Test :
 6. **Jour et nuit** : changer l'apparence du téléphone, app ouverte → les couleurs suivent aussitôt
 7. **Champ de saisie** : taper un mot mal orthographié et envoyer sans espace, pendant qu'iOS propose la correction → le mot corrigé part, une seule fois, et le champ est vide. Le message envoyé est entièrement visible, clavier ouvert ou fermé
 8. **Clavier** : ouvrir le clavier dans une conversation pleine → le dernier message reste visible
+9. **Dates** : une conversation de plusieurs jours montre « Hier », « Aujourd'hui » ou la date au-dessus du premier message de chaque jour
+10. **Copier** : appui long sur un message → « Copier » → coller dans une autre app. Un appui court ferme seulement le clavier
+11. **Rechercher** : conversation → `⋯` → « Rechercher un message ». « ete » trouve « Été ». Toucher un résultat ramène au message, encadré. Marche aussi en mode avion

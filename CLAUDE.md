@@ -12,9 +12,9 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 ## État (24/12/2026)
 
 - **Production** : API `https://api.ropeapp.eu`, site `https://ropeapp.eu`. Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` se connectent, aucun SMS envoyé.
-- **iOS** : build interne installé sur 2 iPhone. `expo-contacts`, `expo-system-ui` et `expo-sharing` ajoutés depuis : **nouveau build EAS nécessaire**.
+- **iOS** : build interne (profil `preview`) pour 2 iPhone, à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
-- **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), pages légales à jour sur le site, `REVIEW_ACCOUNTS` vidé après la revue.
+- **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), `REVIEW_ACCOUNTS` vidé après la revue. Pages légales du site à jour depuis le 24/12.
 
 ## Commandes
 
@@ -22,7 +22,7 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 docker compose up -d && curl http://localhost:3000/health      # backend local, OTP 123456
 cd mobile && npx expo start --dev-client                       # adresse du backend déduite de Metro, port 3000
 cd backend && npm test                                         # 228 tests, ~50 s. ⚠ vide la base locale
-cd mobile && npx jest && npx tsc --noEmit                      # 354 tests + types
+cd mobile && npx jest && npx tsc --noEmit                      # 365 tests + types
 cd mobile && npx expo-doctor                                   # après tout changement de dépendance
 ```
 
@@ -31,6 +31,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `Cannot find module` côté backend après un `npm install` : `docker compose rm -sf backend && docker compose up -d backend` (volume anonyme `/app/node_modules`).
 - `EXPO_PUBLIC_API_URL` dans `mobile/.env` : seulement pour un backend distant, puis `expo start --clear`.
 - Module natif ajouté ou mis à jour : simulateur = `cd mobile/ios && LANG=en_US.UTF-8 pod install` puis recompiler ; iPhone = nouveau `eas build`. `expo prebuild` réécrit les scripts `ios`/`android` de `package.json` : les remettre à `expo start --ios/--android`.
+- Simulateur piloté par outil : la frappe continue 2 à 4 s après le retour de la commande. Attendre avant de lire le champ, sinon des lettres paraissent perdues.
 - CI GitHub Actions à chaque push (backend, types, jest mobile).
 
 ## Règles à ne pas casser
@@ -59,6 +60,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - Chaque `TextInput` reçoit `INPUT_RESET` : iOS réutilise les vues natives, l'espacement du champ code déteint sinon sur les autres.
 - `Alert` : 3 boutons au plus sur Android. Au-delà : `components/Sheet.tsx`. Pas deux `Modal` à la suite sur iOS : changer le contenu de la même feuille.
 - Ses propres bulles sont à **gauche** : choix voulu.
+- `ChatScreen` : la liste est mémoïsée (`messageList`), taper ne la redessine pas. Tout nouvel état lu par `renderMessage` va dans ses dépendances.
 
 **Git** : commits en français, sans `Co-Authored-By`.
 
@@ -71,10 +73,10 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `__tests__/bugsConnus.test.js` : bugs ouverts, écrits en `test.failing` (rouge = corrigé, passer en `test`)
 
 **Mobile (`mobile/`)** : `App.tsx` (écrans `conversations | profile | chat`, question du nom)
-- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `ProfileScreen` · `src/components/` : `Sheet`, `Stars`, `OfflineBanner`, `useKeyboardOpen`
-- Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `outbox.ts` (file d'envoi, renvois), `connection.ts` (en ligne ou non), `composer.ts` (correction automatique à l'envoi), `socket.ts`
+- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `ProfileScreen` · `src/components/` : `Sheet`, `Stars`, `OfflineBanner`, `MessageSearch`, `useKeyboardOpen`
+- Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `outbox.ts` (file d'envoi, renvois), `connection.ts` (en ligne ou non), `composer.ts` (correction automatique à l'envoi), `search.ts` (recherche locale), `socket.ts`
 - Contacts : `contact.ts` (nom affiché : surnom > carnet > profil > numéro), `contactBook.ts` (surnoms, carnet), `phonebook.ts` (synchronisation), `phone.ts` (format E.164), `affinity.ts` (étoiles)
-- Socle : `api.ts`, `authContext.tsx`, `config.ts`, `secureFiles.ts`, `prefs.ts`, `theme.ts`, `dates.ts`, `legal.ts`, `dataExport.ts`, `conversationCache.ts` (liste hors ligne)
+- Socle : `api.ts`, `authContext.tsx`, `config.ts`, `secureFiles.ts`, `prefs.ts`, `theme.ts`, `dates.ts` (liste, séparateurs de jour), `legal.ts`, `dataExport.ts`, `conversationCache.ts` (liste hors ligne)
 
 **Étoiles** (`affinity.ts`) : calcul local. Chaque message pèse moitié moins tous les 30 jours, 20 par jour et par sens au plus. Score = 2 × le plus petit des deux sens + 0,25 × l'écart : un échange compte plus qu'un monologue. 1 à 5 étoiles sur une échelle logarithmique, par rapport au contact le plus proche.
 
@@ -91,9 +93,10 @@ cd mobile && npx expo-doctor                                   # après tout cha
 | 🟡 7 | Android : clavier et marges jamais vérifiés sur un appareil | Essai avec un APK `preview` |
 | 🟡 8 | Entrées mal formées : erreur 500 au lieu de 400 (9 cas dans `bugsConnus`) | Valider UUID, dates et entiers |
 | 🟡 9 | Étoiles à jour seulement après ouverture de la conversation | Compter aussi à la réception |
-| ⚪ 10 | Pagination : deux messages à la même milliseconde, un peut manquer | Curseur `(sent_at, id)` |
-| ⚪ 11 | Écran de démarrage blanc en mode nuit | Variante sombre dans `app.json` |
-| ⚪ 12 | `conversations` renvoie un texte chiffré inutile ; dépendances mobiles inutilisées (ngrok, navigation, presse-papiers, gesture-handler, screens) ; cas OTP périmé dans `bugsConnus` | Nettoyage |
+| 🟡 10 | Beaucoup de messages manqués d'un coup : lent (150 messages : 15 à 20 s au simulateur), rien ne s'affiche avant la fin | `setPlaintext` réécrit tout le fichier de la conversation à chaque message : écrire et afficher par lots |
+| ⚪ 11 | Pagination : deux messages à la même milliseconde, un peut manquer | Curseur `(sent_at, id)` |
+| ⚪ 12 | Écran de démarrage blanc en mode nuit | Variante sombre dans `app.json` |
+| ⚪ 13 | `conversations` renvoie un texte chiffré inutile ; dépendances mobiles inutilisées (ngrok, navigation, `@react-native-clipboard/clipboard`, gesture-handler, screens ; `expo-clipboard` sert, le garder) ; cas OTP périmé dans `bugsConnus` | Nettoyage |
 
 ## À faire : fonctionnalités
 
@@ -104,19 +107,18 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | **1. Avant l'ouverture** | | | |
 | 1 | Messages non lus : compteur et pastille | M | Impossible de voir qui a écrit |
 | 2 | État du message : reçu, lu | S | « En attente » et « Non envoyé » existent (`outbox`) ; manque ce qui se passe chez le contact |
-| 3 | Dates entre les messages, copier un message | S | Attendu partout |
 | **2. Juste après** | | | |
-| 4 | **Avis vocal à l'équipe de développement** | M | Voir ci-dessous |
-| 5 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
-| 6 | Verrouillage Face ID, aperçu masqué dans le sélecteur d'apps | S | Cohérent avec la promesse de confidentialité |
-| 7 | Messages vocaux entre contacts | M | Réutilise l'enregistreur du n° 4, mais chiffré de bout en bout |
-| 8 | Photos et fichiers chiffrés | L | UpCloud Object Storage (UE) ; clé par fichier |
-| 9 | Recherche dans ses messages | S | Locale : le serveur ne peut pas la faire |
-| 10 | Couper le son d'une conversation ; accusés de lecture désactivables | S | |
+| 3 | **Avis vocal à l'équipe de développement** | M | Voir ci-dessous |
+| 4 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
+| 5 | Verrouillage Face ID, aperçu masqué dans le sélecteur d'apps | S | Cohérent avec la promesse de confidentialité |
+| 6 | Messages vocaux entre contacts | M | Réutilise l'enregistreur du n° 3, mais chiffré de bout en bout |
+| 7 | Photos et fichiers chiffrés | L | UpCloud Object Storage (UE) ; clé par fichier |
+| 8 | Couper le son d'une conversation ; accusés de lecture désactivables | S | |
 | **3. Plus tard** | | | |
-| 11 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)` |
-| 12 | Groupes | L | Chiffrement de groupe à choisir |
-| 13 | App en néerlandais et en anglais | M | |
-| 14 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
+| 9 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)` |
+| 10 | Recherche dans toutes les conversations | S | La recherche actuelle porte sur une conversation (`search.ts`) |
+| 11 | Groupes | L | Chiffrement de groupe à choisir |
+| 12 | App en néerlandais et en anglais | M | |
+| 13 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
 
-**Avis vocal (n° 4), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. À prévoir : `expo-audio` (nouveau build), politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.
+**Avis vocal (n° 3), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. À prévoir : `expo-audio` (nouveau build), politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.

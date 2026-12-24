@@ -6,6 +6,7 @@ import {
   type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Clipboard from 'expo-clipboard';
 import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
 import {
@@ -24,9 +25,11 @@ import { createCatchUp, fetchMissed, type CatchUp } from '../services/catchUp';
 import { contactLabel, originalName } from '../services/contact';
 import { getContactBook, setNickname, type ContactBook } from '../services/contactBook';
 import { createEchoGuard } from '../services/composer';
+import { dayLabel, startsNewDay } from '../services/dates';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 import { Sheet, SheetAction } from '../components/Sheet';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { MessageSearch } from '../components/MessageSearch';
 import { useKeyboardOpen } from '../components/useKeyboardOpen';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
@@ -111,8 +114,11 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const [identityChanged, setIdentityChanged] = useState(false); // reset-protocol banner
   const [blocked, setBlocked] = useState(false);       // contact bloqué par moi
   // Une seule feuille dont le contenu change : iOS n'enchaîne pas bien deux Modal
-  const [sheet, setSheet] = useState<'menu' | 'report' | 'rename'>('menu');
+  const [sheet, setSheet] = useState<'menu' | 'report' | 'rename' | 'message'>('menu');
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [selected, setSelected] = useState('');        // texte du message touché longuement
+  const [searching, setSearching] = useState(false);
+  const [found, setFound] = useState<string | null>(null);   // résultat de recherche, encadré
   const [nickname, setNicknameInput] = useState('');
   const flatListRef = useRef<FlatList>(null);
   const loadingOlder = useRef(false);
@@ -365,12 +371,14 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   }, [convId]);
 
   // Clavier affiché : les derniers messages restent visibles au-dessus du champ
+  // (sauf le clavier de la recherche, qui ne doit pas déplacer la conversation)
   useEffect(() => {
+    if (searching) return;
     const sub = Keyboard.addListener('keyboardDidShow', () => {
       scrollToBottom(true);
     });
     return () => sub.remove();
-  }, []);
+  }, [searching]);
 
   // Messages en attente. Confirmé, un message passe de la file à la liste d'un
   // seul coup : il ne disparaît pas de l'écran entre les deux.
@@ -546,12 +554,42 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     atBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
   };
 
-  const renderMessage = ({ item }: { item: Message }) => {
+  // ── Copie et recherche ────────────────────────────────────────────────────
+  const openMessageMenu = (text: string) => {
+    setSelected(text);
+    setSheet('message');
+    setSheetOpen(true);
+  };
+
+  const copySelected = () => {
+    setSheetOpen(false);
+    Clipboard.setStringAsync(selected)
+      .catch(() => Alert.alert('Copie impossible', 'Réessayez dans un instant.'));
+  };
+
+  const closeSearch = useCallback(() => setSearching(false), []);
+
+  const showFound = (item: Message) => {
+    Keyboard.dismiss();
+    setSearching(false);
+    setFound(rowKey(item));
+    atBottom.current = false;
+    scrollToRow(rows.findIndex(m => rowKey(m) === rowKey(item)));
+  };
+
+  const scrollToRow = (index: number) => {
+    if (index >= 0) flatListRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+  };
+
+  const renderMessage = ({ item, index }: { item: Message; index: number }) => {
     const isMine = item.sender_id === user?.id;
     const expiryLabel = item.expires_at ? formatExpiry(item.expires_at) : null;
     const { outgoing } = item;
     const bubble = (
-      <View style={[styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs]}>
+      <View style={[
+        styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs,
+        rowKey(item) === found && styles.bubbleFound,
+      ]}>
         <Text style={[styles.bubbleText, item.error && styles.bubbleError]}>
           {item.plaintext ?? '…'}
         </Text>
@@ -569,10 +607,54 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         </View>
       </View>
     );
-    return outgoing
-      ? <TouchableOpacity activeOpacity={0.7} onPress={() => showOutgoing(outgoing)}>{bubble}</TouchableOpacity>
-      : bubble;
+    const readable = item.error ? undefined : item.plaintext;
+    return (
+      <>
+        {startsNewDay(item.sent_at, rows[index - 1]?.sent_at) && (
+          <Text style={styles.day} accessibilityRole="header">{dayLabel(item.sent_at)}</Text>
+        )}
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={outgoing ? () => showOutgoing(outgoing) : Keyboard.dismiss}
+          onLongPress={readable ? () => openMessageMenu(readable) : undefined}
+          accessibilityHint={readable ? 'Appui long pour copier' : undefined}
+        >
+          {bubble}
+        </TouchableOpacity>
+      </>
+    );
   };
+
+  // Redessinée quand son contenu change, pas à chaque lettre tapée
+  const messageList = useMemo(() => (
+    <FlatList
+      ref={flatListRef}
+      data={rows}
+      extraData={tick}
+      keyExtractor={rowKey}
+      renderItem={renderMessage}
+      contentContainerStyle={styles.messageList}
+      keyboardShouldPersistTaps="handled"
+      onLayout={() => { if (atBottom.current) scrollToBottom(false); }}
+      onContentSizeChange={handleContentSizeChange}
+      onScrollBeginDrag={() => {
+        dragged.current = true;
+        atBottom.current = false;
+        setFound(null);
+      }}
+      onScrollToIndexFailed={({ index, averageItemLength }) => {
+        // Bulle pas encore mesurée : s'en approcher, puis viser juste
+        flatListRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+        setTimeout(() => scrollToRow(index), 100);
+      }}
+      onScrollEndDrag={handleScrollEnd}
+      onMomentumScrollEnd={handleScrollEnd}
+      onScrollToTop={() => { atBottom.current = false; }}
+      onStartReached={loadOlder}
+      onStartReachedThreshold={0.1}
+      maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+    />
+  ), [rows, found, loadOlder, styles, user]);
 
   const isEstablished = keyStatus === 'ready';
   // Sans réseau, on écrit quand même : le message attend dans la file d'envoi
@@ -672,27 +754,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       {/* Messages */}
       {loading && rows.length === 0
         ? <ActivityIndicator style={{ flex: 1 }} color={theme.accent} />
-        : (
-          <FlatList
-            ref={flatListRef}
-            data={rows}
-            extraData={tick}
-            keyExtractor={rowKey}
-            renderItem={renderMessage}
-            contentContainerStyle={styles.messageList}
-            keyboardShouldPersistTaps="handled"
-            onLayout={() => { if (atBottom.current) scrollToBottom(false); }}
-            onContentSizeChange={handleContentSizeChange}
-            onScrollBeginDrag={() => { dragged.current = true; atBottom.current = false; }}
-            onScrollEndDrag={handleScrollEnd}
-            onMomentumScrollEnd={handleScrollEnd}
-            onScrollToTop={() => { atBottom.current = false; }}
-            onStartReached={loadOlder}
-            onStartReachedThreshold={0.1}
-            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          />
-        )
-      }
+        : messageList}
 
       {/* Input */}
       {!contactDeleted && <View
@@ -739,10 +801,12 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
 
       <Sheet
         visible={sheetOpen}
-        title={sheet === 'rename' ? 'Modifier le nom'
+        title={sheet === 'message' ? 'Message'
+          : sheet === 'rename' ? 'Modifier le nom'
           : sheet === 'report' ? 'Signaler ce contact'
           : contactLabel(conversation, book)}
-        text={sheet === 'rename'
+        text={sheet === 'message' ? undefined
+          : sheet === 'rename'
             ? `Ce nom n'est visible que par vous, sur ce téléphone. Laissez vide pour revenir à « ${originalName(conversation, book)} ».`
           : sheet === 'report'
             ? 'Seul le motif est transmis. Le contenu de vos messages n\'est jamais envoyé au serveur.'
@@ -750,6 +814,14 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           : `Numéro se terminant par ${conversation.phone_last4}`}
         onClose={() => setSheetOpen(false)}
       >
+        {sheet === 'message' && <SheetAction label="Copier" onPress={copySelected} />}
+
+        {sheet === 'menu' && (
+          <SheetAction
+            label="Rechercher un message"
+            onPress={() => { setSheetOpen(false); setSearching(true); }}
+          />
+        )}
         {sheet === 'menu' && !contactDeleted && (
           <SheetAction label="Modifier le nom" onPress={openRename} />
         )}
@@ -794,6 +866,15 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           <SheetAction key={r.value} label={r.label} onPress={() => sendReport(r.value)} />
         ))}
       </Sheet>
+
+      {searching && (
+        <MessageSearch
+          messages={rows}
+          authorOf={m => (m.sender_id === user?.id ? 'Vous' : contactLabel(conversation, book))}
+          onPick={showFound}
+          onClose={closeSearch}
+        />
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -822,6 +903,11 @@ const useStyles = makeStyles(t => ({
   bubble: { maxWidth: '78%', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 8 },
   bubbleMine: { alignSelf: 'flex-start', backgroundColor: t.bubbleMine, borderBottomLeftRadius: 4 },
   bubbleTheirs: { alignSelf: 'flex-end', backgroundColor: t.bubbleTheirs, borderBottomRightRadius: 4 },
+  bubbleFound: { outlineWidth: 2, outlineColor: t.accent },
+  day: {
+    color: t.textSoft, fontSize: 13, fontWeight: '600', textAlign: 'center',
+    marginTop: 8, marginBottom: 12,
+  },
   bubbleText: { color: t.text, fontSize: 16, lineHeight: 22 },
   bubbleError: { color: t.danger, fontStyle: 'italic' },
   bubbleMeta: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 3 },
