@@ -116,6 +116,24 @@ describe('POST /api/contacts/find', () => {
     expect(body).not.toContain('32472222222');
   });
 
+  it('plafonne les recherches par jour, pour chaque compte', async () => {
+    mockCounters.set(`contacts:find:${userA.user.id}`, 100);
+    const find = (user, phone) => request(app).post('/api/contacts/find')
+      .set('Authorization', `Bearer ${user.token}`).send({ phone });
+
+    expect((await find(userA, '+32472222222')).status).toBe(429);
+    expect((await find(userB, '+32471111111')).status).toBe(200);
+  });
+
+  it('refuse sans compteur disponible, et un numéro mal formé', async () => {
+    const find = (phone) => request(app).post('/api/contacts/find')
+      .set('Authorization', `Bearer ${userA.token}`).send({ phone });
+    expect((await find('0472222222')).status).toBe(400);
+    expect((await find(32472222222)).status).toBe(400);
+    mockRedisDown = true;
+    expect((await find('+32472222222')).status).toBe(503);
+  });
+
   it('requires authentication', async () => {
     const res = await request(app)
       .post('/api/contacts/find')
@@ -214,6 +232,29 @@ describe('GET /api/contacts/conversations', () => {
     expect(res.status).toBe(200);
     expect(res.body.conversations).toHaveLength(1);
     expect(res.body.conversations[0].phone_last4).toBe('2222');
+  });
+
+  describe('être ajouté par un inconnu', () => {
+    const list = async (user) => (await request(app).get('/api/contacts/conversations')
+      .set('Authorization', `Bearer ${user.token}`)).body.conversations;
+    const find = (user, phone) => request(app).post('/api/contacts/find')
+      .set('Authorization', `Bearer ${user.token}`).send({ phone });
+
+    it('ne laisse rien dans la liste avant le premier message', async () => {
+      expect(await list(userB)).toEqual([]);
+      const [conv] = await list(userA);
+
+      await request(app).post('/api/messages').set('Authorization', `Bearer ${userA.token}`)
+        .send({ conversationId: conv.conversation_id, ciphertext: 'AAAA', iv: 'BBBB' });
+      expect(await list(userB)).toHaveLength(1);
+    });
+
+    it('la montre aux deux dès que chacun a ajouté l\'autre', async () => {
+      await find(userB, '+32471111111');
+      await find(userA, '+32472222222');   // une recherche de plus ne la retire à personne
+      expect(await list(userA)).toHaveLength(1);
+      expect(await list(userB)).toHaveLength(1);
+    });
   });
 
   it('signale un contact actif avec contact_deleted = false', async () => {

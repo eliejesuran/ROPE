@@ -3,8 +3,31 @@ const router = express.Router();
 const { authenticate } = require('../middleware/auth');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
+const { consume } = require('../services/quota');
+const { isUuid, isId, isText, uuidParam } = require('../services/validate');
+
+const OPK_MAX_PER_UPLOAD = 100;
+const OPK_MAX_PER_PAIR = 5;   // par jour : une conversation en demande une, plus une par réinstallation
 
 router.use(authenticate);
+router.param('userId', uuidParam);
+router.param('conversationId', uuidParam);
+
+const isOptionalId = (value) => value == null || isId(value);
+
+/**
+ * Les clés à usage unique sont en nombre limité : sans plafond, un contact
+ * pourrait vider celles d'un autre. Au-delà, la session s'établit sans elle
+ * (prévu par X3DH). Redis indisponible : on sert la clé.
+ */
+async function mayTakeOneTimeKey(callerId, targetId) {
+  try {
+    return await consume(`opk:${callerId}:${targetId}`) <= OPK_MAX_PER_PAIR;
+  } catch (err) {
+    logger.warn('keys/bundle : quota indisponible', { error: err.message });
+    return true;
+  }
+}
 
 // ── Upload key bundle ─────────────────────────────────────────────────────────
 router.put('/bundle', async (req, res) => {
@@ -12,6 +35,12 @@ router.put('/bundle', async (req, res) => {
     const { ikPub, ikSigningPub, spkPub, spkSig, spkId, oneTimePreKeys } = req.body;
     if (!ikPub || !ikSigningPub || !spkPub || !spkSig || spkId === undefined) {
       return res.status(400).json({ error: 'ikPub, ikSigningPub, spkPub, spkSig, spkId required' });
+    }
+    const opks = oneTimePreKeys ?? [];
+    if (![ikPub, ikSigningPub, spkPub, spkSig].every(isText) || !isId(spkId)
+        || !Array.isArray(opks) || opks.length > OPK_MAX_PER_UPLOAD
+        || !opks.every((k) => isId(k?.id) && isText(k?.pub))) {
+      return res.status(400).json({ error: 'Clés mal formées' });
     }
 
     // A new identity key means the device was reinstalled or the account
@@ -47,10 +76,10 @@ router.put('/bundle', async (req, res) => {
       [req.userId, ikPub, ikSigningPub, spkPub, spkSig, spkId]
     );
 
-    if (Array.isArray(oneTimePreKeys) && oneTimePreKeys.length > 0) {
-      const values = oneTimePreKeys.map((_, i) => `($1, $${2 + i * 2}, $${3 + i * 2})`).join(', ');
+    if (opks.length > 0) {
+      const values = opks.map((_, i) => `($1, $${2 + i * 2}, $${3 + i * 2})`).join(', ');
       const params = [req.userId];
-      oneTimePreKeys.forEach(({ id, pub }) => params.push(id, pub));
+      opks.forEach(({ id, pub }) => params.push(id, pub));
       await pool.query(
         `INSERT INTO one_time_prekeys (user_id, key_id, opk_pub) VALUES ${values} ON CONFLICT DO NOTHING`,
         params
@@ -83,9 +112,17 @@ router.get('/identity/:userId', async (req, res) => {
 });
 
 // ── Fetch key bundle for a contact (consumes one OPK) ────────────────────────
+// Réservé à ceux qui ont une conversation avec ce compte.
 router.get('/bundle/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
+
+    const { rows: convRows } = await pool.query(
+      `SELECT 1 FROM conversations
+       WHERE (participant_a = $1 AND participant_b = $2) OR (participant_a = $2 AND participant_b = $1)`,
+      [req.userId, userId]
+    );
+    if (convRows.length === 0) return res.status(403).json({ error: 'Forbidden' });
 
     const { rows: keyRows } = await pool.query(
       'SELECT ik_pub, ik_signing_pub, spk_pub, spk_sig, spk_id FROM device_keys WHERE user_id = $1',
@@ -94,12 +131,16 @@ router.get('/bundle/:userId', async (req, res) => {
     if (keyRows.length === 0) return res.status(404).json({ error: 'No key bundle for this user' });
 
     // Atomically consume one OPK
-    const { rows: opkRows } = await pool.query(
-      `DELETE FROM one_time_prekeys
-       WHERE id = (SELECT id FROM one_time_prekeys WHERE user_id = $1 ORDER BY key_id LIMIT 1)
-       RETURNING key_id, opk_pub`,
-      [userId]
-    );
+    let opk = null;
+    if (await mayTakeOneTimeKey(req.userId, userId)) {
+      const { rows } = await pool.query(
+        `DELETE FROM one_time_prekeys
+         WHERE id = (SELECT id FROM one_time_prekeys WHERE user_id = $1 ORDER BY key_id LIMIT 1)
+         RETURNING key_id, opk_pub`,
+        [userId]
+      );
+      if (rows.length > 0) opk = { id: rows[0].key_id, pub: rows[0].opk_pub };
+    }
 
     const k = keyRows[0];
     res.json({
@@ -109,7 +150,7 @@ router.get('/bundle/:userId', async (req, res) => {
       spkPub: k.spk_pub,
       spkSig: k.spk_sig,
       spkId: k.spk_id,
-      opk: opkRows.length > 0 ? { id: opkRows[0].key_id, pub: opkRows[0].opk_pub } : null,
+      opk,
     });
   } catch (err) {
     logger.error('keys/bundle fetch error', { error: err.message });
@@ -123,6 +164,10 @@ router.post('/x3dh-init', async (req, res) => {
     const { conversationId, ikPub, ekPub, opkId, spkId } = req.body;
     if (!conversationId || !ikPub || !ekPub) {
       return res.status(400).json({ error: 'conversationId, ikPub, ekPub required' });
+    }
+    if (!isUuid(conversationId) || !isText(ikPub) || !isText(ekPub)
+        || !isOptionalId(opkId) || !isOptionalId(spkId)) {
+      return res.status(400).json({ error: 'Session mal formée' });
     }
 
     // Requester must be a participant

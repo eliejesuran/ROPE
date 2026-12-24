@@ -10,14 +10,14 @@ const isDev = process.env.NODE_ENV !== 'production';
 const otpLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: isDev ? 100 : 5,
-  message: { error: 'Too many OTP requests. Please wait 10 minutes.' },
+  message: { error: 'Trop de codes demandés. Réessayez dans 10 minutes.' },
   skip: () => isDev, // en dev : pas de limite du tout
 });
 
 const verifyLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: isDev ? 200 : 10,
-  message: { error: 'Too many verification attempts. Please wait 10 minutes.' },
+  message: { error: 'Trop d\'essais. Réessayez dans 10 minutes.' },
   skip: () => isDev, // en dev : pas de limite du tout
 });
 

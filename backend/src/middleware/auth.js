@@ -10,7 +10,7 @@ exports.authenticate = async (req, res, next) => {
   try {
     decoded = jwt.verify(token, process.env.JWT_SECRET);
   } catch {
-    return res.status(401).json({ error: 'Invalid or expired token' });
+    return res.status(401).json({ error: 'Session expirée. Reconnectez-vous.' });
   }
 
   // Un jeton valide ne suffit pas : le compte a pu être suspendu depuis.
@@ -20,7 +20,7 @@ exports.authenticate = async (req, res, next) => {
     }
   } catch (err) {
     logger.error('authenticate: suspension check failed', { error: err.message });
-    return res.status(500).json({ error: 'Authentication failed' });
+    return res.status(500).json({ error: 'Le serveur a rencontré un problème. Réessayez dans un instant.' });
   }
 
   req.userId = decoded.sub;

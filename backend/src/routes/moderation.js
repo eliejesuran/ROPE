@@ -6,11 +6,11 @@ const { authenticate } = require('../middleware/auth');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
 const { notifyNewReport } = require('../services/moderationAlerts');
+const { isUuid } = require('../services/validate');
 
 router.use(authenticate);
 
 const REASONS = ['harassment', 'spam', 'illegal', 'other'];
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DETAILS_MAX = 500;
 
 /**
@@ -24,7 +24,7 @@ router.post('/reports', async (req, res) => {
     const { conversationId, reason, details } = req.body || {};
     const userId = req.userId;
 
-    if (typeof conversationId !== 'string' || !UUID_RE.test(conversationId)) {
+    if (!isUuid(conversationId)) {
       return res.status(400).json({ error: 'conversationId invalide' });
     }
     if (!REASONS.includes(reason)) {
@@ -63,7 +63,7 @@ router.post('/reports', async (req, res) => {
     res.status(201).json({ success: true });
   } catch (err) {
     logger.error('moderation/reports error', { error: err.message });
-    res.status(500).json({ error: 'Failed to send report' });
+    res.status(500).json({ error: 'Signalement non envoyé. Réessayez dans un instant.' });
   }
 });
 
@@ -93,7 +93,7 @@ router.post('/blocks', async (req, res) => {
     const { userId: targetId } = req.body || {};
     const userId = req.userId;
 
-    if (typeof targetId !== 'string' || !UUID_RE.test(targetId)) {
+    if (!isUuid(targetId)) {
       return res.status(400).json({ error: 'userId invalide' });
     }
     if (targetId === userId) {
@@ -117,7 +117,7 @@ router.post('/blocks', async (req, res) => {
     res.status(201).json({ success: true });
   } catch (err) {
     logger.error('moderation/blocks post error', { error: err.message });
-    res.status(500).json({ error: 'Failed to block user' });
+    res.status(500).json({ error: 'Blocage impossible. Réessayez dans un instant.' });
   }
 });
 
@@ -127,7 +127,7 @@ router.post('/blocks', async (req, res) => {
 router.delete('/blocks/:userId', async (req, res) => {
   try {
     const targetId = req.params.userId;
-    if (!UUID_RE.test(targetId)) return res.status(400).json({ error: 'userId invalide' });
+    if (!isUuid(targetId)) return res.status(400).json({ error: 'userId invalide' });
 
     await pool.query(
       'DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2',
@@ -136,7 +136,7 @@ router.delete('/blocks/:userId', async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     logger.error('moderation/blocks delete error', { error: err.message });
-    res.status(500).json({ error: 'Failed to unblock user' });
+    res.status(500).json({ error: 'Déblocage impossible. Réessayez dans un instant.' });
   }
 });
 

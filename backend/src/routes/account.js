@@ -83,7 +83,7 @@ router.delete('/', async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK');
     logger.error('Account deletion failed', { error: err.message });
-    res.status(500).json({ error: 'Deletion failed' });
+    res.status(500).json({ error: 'Suppression impossible. Réessayez dans un instant.' });
   } finally {
     client.release();
   }
@@ -133,7 +133,7 @@ router.get('/export', async (req, res) => {
     });
   } catch (err) {
     logger.error('account/export error', { error: err.message });
-    res.status(500).json({ error: 'Export failed' });
+    res.status(500).json({ error: 'Export impossible. Réessayez dans un instant.' });
   }
 });
 

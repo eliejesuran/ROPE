@@ -1,9 +1,26 @@
 const { pool } = require('../models/db');
 const { getIO, isOnline } = require('../services/websocket');
 const { sendPushNotifications } = require('../services/push');
+const { countUnread } = require('../services/unread');
+const { isUuid, isText } = require('../services/validate');
 const logger = require('../services/logger');
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TTL_MAX_S = 365 * 24 * 60 * 60;   // l'app propose 7 jours au plus
+
+/** Notification au destinataire hors ligne, avec son nombre de messages non lus. */
+async function notifyRecipient(recipientId, conversationId) {
+  const { rows } = await pool.query(
+    'SELECT token FROM device_tokens WHERE user_id = $1',
+    [recipientId]
+  );
+  if (rows.length === 0) return;
+  await sendPushNotifications(rows.map(r => r.token), {
+    title: 'Nouveau message',
+    body: 'Vous avez reçu un message chiffré.',
+    badge: await countUnread(recipientId),
+    data: { conversationId },
+  });
+}
 
 /** Message déjà enregistré sous cet identifiant d'envoi, ou undefined. */
 async function findSent(senderId, clientId) {
@@ -24,15 +41,19 @@ exports.sendMessage = async (req, res) => {
     if (!conversationId || !ciphertext || !iv) {
       return res.status(400).json({ error: 'conversationId, ciphertext and iv are required' });
     }
+    if (!isUuid(conversationId) || !isText(ciphertext) || !isText(iv)
+        || (ratchetHeader != null && !isText(ratchetHeader))) {
+      return res.status(400).json({ error: 'Message mal formé' });
+    }
 
     if (expiresIn !== undefined && expiresIn !== null) {
       const ttl = Number(expiresIn);
-      if (!Number.isInteger(ttl) || ttl <= 0) {
-        return res.status(400).json({ error: 'expiresIn must be a positive integer (seconds)' });
+      if (!Number.isInteger(ttl) || ttl <= 0 || ttl > TTL_MAX_S) {
+        return res.status(400).json({ error: `expiresIn must be an integer between 1 and ${TTL_MAX_S} (seconds)` });
       }
     }
 
-    if (clientId != null && !(typeof clientId === 'string' && UUID_RE.test(clientId))) {
+    if (clientId != null && !isUuid(clientId)) {
       return res.status(400).json({ error: 'clientId must be a UUID' });
     }
 
@@ -112,20 +133,11 @@ exports.sendMessage = async (req, res) => {
       expiresAt: message.expires_at,
     });
 
-    // Push notification if recipient is offline
+    // Le message est enregistré : une notification qui échoue ne fait pas
+    // échouer l'envoi, et l'expéditeur ne l'attend pas
     if (!isOnline(recipientId)) {
-      const { rows: tokenRows } = await pool.query(
-        'SELECT token FROM device_tokens WHERE user_id = $1',
-        [recipientId]
-      );
-      if (tokenRows.length > 0) {
-        const tokens = tokenRows.map(r => r.token);
-        sendPushNotifications(tokens, {
-          title: 'Nouveau message',
-          body: 'Vous avez reçu un message chiffré.',
-          data: { conversationId },
-        }).catch(err => logger.error('Push notification failed', { error: err.message }));
-      }
+      notifyRecipient(recipientId, conversationId)
+        .catch(err => logger.error('Push notification failed', { error: err.message }));
     }
 
     logger.info('Message stored', { messageId: message.id, conversationId });
@@ -141,8 +153,14 @@ exports.sendMessage = async (req, res) => {
 exports.getMessages = async (req, res) => {
   try {
     const { conversationId } = req.params;
-    const { before, limit = 50 } = req.query;
+    const { before, limit = '50' } = req.query;
     const userId = req.userId;
+
+    const pageSize = Number(limit);
+    const beforeDate = before === undefined ? null : new Date(before);
+    if (!Number.isInteger(pageSize) || pageSize < 1 || Number.isNaN(beforeDate?.getTime())) {
+      return res.status(400).json({ error: 'limit ou before invalide' });
+    }
 
     // Verify access
     const { rows: convRows } = await pool.query(
@@ -160,10 +178,10 @@ exports.getMessages = async (req, res) => {
        WHERE conversation_id = $1
          AND deleted_at IS NULL
          AND (expires_at IS NULL OR expires_at > NOW())
-         ${before ? 'AND sent_at < $4' : ''}
+         ${beforeDate ? 'AND sent_at < $4' : ''}
        ORDER BY sent_at DESC
        LIMIT $2`,
-      [conversationId, Math.min(Number(limit), 100), userId, ...(before ? [before] : [])]
+      [conversationId, Math.min(pageSize, 100), userId, ...(beforeDate ? [beforeDate] : [])]
     );
 
     // Mark as delivered

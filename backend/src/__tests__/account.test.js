@@ -3,6 +3,7 @@ const { createApp } = require('../app');
 const { pool, initDB } = require('../models/db');
 const { createUserAndLogin } = require('./helpers/auth');
 
+jest.mock('../services/redis');
 jest.mock('../services/websocket', () => ({
   getIO: () => ({ to: () => ({ emit: jest.fn() }) }),
   initWebSocket: jest.fn(),

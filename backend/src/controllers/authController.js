@@ -7,15 +7,16 @@ const { getRedis } = require('../services/redis');
 const smsService = require('../services/sms');
 const logger = require('../services/logger');
 const { reviewCodeFor } = require('../config/env');
+const { UserError, isText } = require('../services/validate');
 const {
   isSuspended, isPhoneSuspended, SUSPENDED_LOGIN_MESSAGE, SUSPENDED_TOKEN_MESSAGE,
 } = require('../services/suspension');
 
 // Normalise phone to E.164 format (basic validation)
 function normalisePhone(phone) {
-  const cleaned = phone.replace(/\s+/g, '').replace(/-/g, '');
+  const cleaned = typeof phone === 'string' ? phone.replace(/[\s-]/g, '') : '';
   if (!/^\+[1-9]\d{6,14}$/.test(cleaned)) {
-    throw new Error('Invalid phone number format. Use E.164 (e.g. +32471234567)');
+    throw new UserError('Numéro invalide. Commencez par l\'indicatif du pays, par exemple +32 471 23 45 67.');
   }
   return cleaned;
 }
@@ -31,6 +32,13 @@ function generateOtp() {
   return String(crypto.randomInt(100000, 1000000));
 }
 
+/** Refus prévu : son message. Autre erreur : journalisée, texte générique. */
+function sendError(res, err, where, fallback) {
+  if (err instanceof UserError) return res.status(err.status).json({ error: err.message });
+  logger.error(`${where} error`, { error: err.message });
+  return res.status(500).json({ error: fallback });
+}
+
 function signToken(userId) {
   return jwt.sign(
     { sub: userId },
@@ -43,7 +51,7 @@ function signToken(userId) {
 exports.requestOtp = async (req, res) => {
   try {
     const { phone } = req.body;
-    if (!phone) return res.status(400).json({ error: 'Phone number required' });
+    if (!phone) return res.status(400).json({ error: 'Entrez votre numéro de téléphone.' });
 
     const normalisedPhone = normalisePhone(phone);
     const phoneHash = deterministicPhoneHash(normalisedPhone, process.env.SERVER_PEPPER);
@@ -60,7 +68,7 @@ exports.requestOtp = async (req, res) => {
       const count = await redis.incr(rateLimitKey);
       if (count === 1) await redis.expire(rateLimitKey, 600);
       if (count > 5) {
-        return res.status(429).json({ error: 'Too many OTP requests. Try again in 10 minutes.' });
+        return res.status(429).json({ error: 'Trop de codes demandés. Réessayez dans 10 minutes.' });
       }
     } catch (err) {
       logger.warn('Redis rate-limit unavailable', { error: err.message });
@@ -98,8 +106,7 @@ exports.requestOtp = async (req, res) => {
       ...(bypass && !reviewCode && { devCode: otp }),
     });
   } catch (err) {
-    logger.error('requestOtp error', { error: err.message });
-    res.status(400).json({ error: err.message });
+    sendError(res, err, 'requestOtp', 'Le code n\'a pas pu être envoyé. Réessayez dans un instant.');
   }
 };
 
@@ -110,6 +117,9 @@ exports.verifyOtp = async (req, res) => {
 
     if (!phone || !code || !publicKey) {
       return res.status(400).json({ error: 'phone, code and publicKey are required' });
+    }
+    if (!isText(code) || !isText(publicKey)) {
+      return res.status(400).json({ error: 'Demande mal formée' });
     }
 
     const normalisedPhone = normalisePhone(phone);
@@ -139,7 +149,7 @@ exports.verifyOtp = async (req, res) => {
     let validOtp = null;
     for (const row of otpRows) {
       if (row.attempts >= 5) {
-        return res.status(429).json({ error: 'Too many attempts. Request a new code.' });
+        return res.status(429).json({ error: 'Trop d\'essais. Demandez un nouveau code.' });
       }
       if (await bcrypt.compare(code, row.code_hash)) {
         validOtp = row;
@@ -152,7 +162,7 @@ exports.verifyOtp = async (req, res) => {
     }
 
     if (!validOtp) {
-      return res.status(401).json({ error: 'Invalid or expired code' });
+      return res.status(401).json({ error: 'Ce code est faux ou a expiré.' });
     }
 
     // Mark OTP as used
@@ -185,26 +195,35 @@ exports.verifyOtp = async (req, res) => {
       },
     });
   } catch (err) {
-    logger.error('verifyOtp error', { error: err.message });
-    res.status(500).json({ error: 'Authentication failed' });
+    sendError(res, err, 'verifyOtp', 'Connexion impossible. Réessayez dans un instant.');
   }
 };
 
 // ── Refresh token ─────────────────────────────────────────────────────────────
+// Appelé par l'app à chaque lancement : la session dure tant qu'on s'en sert,
+// et s'arrête après JWT_EXPIRES_IN (30 jours) sans ouvrir l'app.
 exports.refresh = async (req, res) => {
   try {
     const token = req.headers.authorization?.split(' ')[1];
     if (!token) return res.status(401).json({ error: 'No token provided' });
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    // Pas de nouveau jeton pour un compte suspendu
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch {
+      return res.status(401).json({ error: 'Invalid token' });
+    }
+
+    // Pas de nouveau jeton pour un compte suspendu ou supprimé
     if (await isSuspended(decoded.sub)) {
       return res.status(401).json({ error: SUSPENDED_TOKEN_MESSAGE });
     }
-    const newToken = signToken(decoded.sub);
+    const { rows } = await pool.query(
+      'SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL', [decoded.sub]);
+    if (rows.length === 0) return res.status(401).json({ error: 'Invalid token' });
 
-    res.json({ token: newToken });
-  } catch {
-    res.status(401).json({ error: 'Invalid token' });
+    res.json({ token: signToken(decoded.sub) });
+  } catch (err) {
+    sendError(res, err, 'refresh', 'Session non renouvelée');
   }
 };

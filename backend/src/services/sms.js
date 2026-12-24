@@ -1,5 +1,6 @@
 const logger = require('./logger');
 const { smsSenderFor } = require('../config/env');
+const { UserError } = require('./validate');
 
 /**
  * SMS Service
@@ -35,7 +36,7 @@ async function sendOtp(phoneNumber, otp) {
   }
 
   const sender = smsSenderFor(phoneNumber);
-  if (!sender) throw new Error('ROPE n\'est pas encore disponible dans ce pays.');
+  if (!sender) throw new UserError('ROPE n\'est pas encore disponible dans ce pays.');
 
   const response = await fetch(`${process.env.INFOBIP_BASE_URL}/sms/2/text/advanced`, {
     method: 'POST',
@@ -53,7 +54,7 @@ async function sendOtp(phoneNumber, otp) {
   });
   if (!response.ok) {
     logger.error('SMS refusé par Infobip', { httpStatus: response.status });
-    throw new Error('SMS delivery failed');
+    throw new Error('SMS non envoyé');
   }
 
   const body = await response.json().catch(() => null);
@@ -61,7 +62,7 @@ async function sendOtp(phoneNumber, otp) {
   if (FAILED_STATUS_GROUPS.has(status?.groupName)) {
     // Le nom du statut seulement : la description peut contenir le numéro
     logger.error('SMS refusé par Infobip', { status: status.name });
-    throw new Error('SMS delivery failed');
+    throw new Error('SMS non envoyé');
   }
   return { success: true };
 }

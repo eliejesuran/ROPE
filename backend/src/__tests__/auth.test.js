@@ -58,7 +58,7 @@ describe('POST /api/auth/request-otp', () => {
       .post('/api/auth/request-otp')
       .send({ phone: '0471234567' });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/Invalid phone/);
+    expect(res.body.error).toMatch(/^Numéro invalide/);
   });
 
   it('rejects a missing phone field', async () => {
@@ -66,7 +66,22 @@ describe('POST /api/auth/request-otp', () => {
       .post('/api/auth/request-otp')
       .send({});
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe('Phone number required');
+    expect(res.body.error).toBe('Entrez votre numéro de téléphone.');
+  });
+
+  it('une panne ne montre aucun détail interne', async () => {
+    const sms = require('../services/sms');
+    const send = jest.spyOn(sms, 'sendOtp').mockRejectedValueOnce(new Error('connect ECONNREFUSED 10.0.0.1'));
+    const res = await request(app).post('/api/auth/request-otp').send({ phone: '+32471234567' });
+    send.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/^Le code n'a pas pu être envoyé/);
+  });
+
+  it('refuse un numéro ou un code qui n\'est pas du texte', async () => {
+    expect((await request(app).post('/api/auth/request-otp').send({ phone: 32471234567 })).status).toBe(400);
+    expect((await request(app).post('/api/auth/verify-otp')
+      .send({ phone: '+32471234567', code: 123456, publicKey: TEST_PUBLIC_KEY })).status).toBe(400);
   });
 
   it('rate-limits after 5 OTP requests in 10 minutes', async () => {
@@ -77,7 +92,7 @@ describe('POST /api/auth/request-otp', () => {
       .send({ phone: '+32471234567' });
 
     expect(res.status).toBe(429);
-    expect(res.body.error).toMatch(/Too many OTP requests/);
+    expect(res.body.error).toMatch(/^Trop de codes demandés/);
   });
 });
 
@@ -109,7 +124,7 @@ describe('POST /api/auth/verify-otp', () => {
       .send({ phone, code: '000000', publicKey: TEST_PUBLIC_KEY });
 
     expect(res.status).toBe(401);
-    expect(res.body.error).toBe('Invalid or expired code');
+    expect(res.body.error).toBe('Ce code est faux ou a expiré.');
   });
 
   it('OTP cannot be reused after successful login', async () => {
@@ -175,6 +190,15 @@ describe('POST /api/auth/refresh', () => {
       .set('Authorization', 'Bearer not.a.real.token');
 
     expect(res.status).toBe(401);
+  });
+
+  it('pas de nouveau jeton pour un compte supprimé', async () => {
+    const { token } = await createUserAndLogin(app, '+32471234567');
+    await request(app).delete('/api/account').set('Authorization', `Bearer ${token}`).expect(200);
+
+    const res = await request(app).post('/api/auth/refresh').set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(401);
+    expect(res.body.token).toBeUndefined();
   });
 
   it('rejects a missing Authorization header', async () => {

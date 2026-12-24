@@ -8,6 +8,7 @@ const { remindPendingReports } = require('../services/moderationAlerts');
 const { createUserAndLogin } = require('./helpers/auth');
 
 jest.mock('../services/push', () => ({ sendPushNotifications: jest.fn() }));
+jest.mock('../services/redis');
 jest.mock('../services/websocket', () => ({
   getIO: () => ({ to: () => ({ emit: jest.fn() }) }),
   initWebSocket: jest.fn(),

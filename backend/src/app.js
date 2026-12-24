@@ -39,7 +39,7 @@ function createApp() {
       max: 1000,
       standardHeaders: true,
       legacyHeaders: false,
-      message: { error: 'Too many requests, please try again later.' },
+      message: { error: 'Trop de demandes. Réessayez dans quelques minutes.' },
     }));
   }
 
@@ -70,7 +70,7 @@ function createApp() {
       });
     }
     logger.error('Unhandled error', { error: err.message, stack: err.stack });
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(500).json({ error: 'Le serveur a rencontré un problème. Réessayez dans un instant.' });
   });
 
   return app;

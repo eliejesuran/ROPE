@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const logger = require('./logger');
 const { allowedOrigins } = require('../config/env');
 const { isSuspended } = require('./suspension');
+const { markRead } = require('./unread');
 
 let io;
 const onlineUsers = new Map(); // userId → Set of socketIds
@@ -57,18 +58,11 @@ function initWebSocket(server) {
     onlineUsers.get(socket.userId).add(socket.id);
     logger.info('Client connected', { userId: socket.userId });
 
-    socket.on('message:read', async ({ messageId, conversationId }) => {
-      // Notify sender that message was read
-      const { pool } = require('../models/db');
-      try {
-        await pool.query(
-          'UPDATE messages SET read_at = NOW() WHERE id = $1',
-          [messageId]
-        );
-        // Could emit read receipt to sender here
-      } catch (err) {
-        logger.error('message:read error', { error: err.message });
-      }
+    // Ce que le client envoie n'est jamais garanti : lire `payload` dans la
+    // signature lèverait hors de tout try, et arrêterait le serveur
+    socket.on('message:read', (payload) => {
+      markRead(socket.userId, payload?.messageId)
+        .catch((err) => logger.error('message:read error', { error: err.message }));
     });
 
     socket.on('disconnect', () => {

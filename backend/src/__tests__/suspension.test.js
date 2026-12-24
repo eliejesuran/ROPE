@@ -5,6 +5,7 @@ const { pool, initDB } = require('../models/db');
 const smsService = require('../services/sms');
 const { createUserAndLogin, TEST_PUBLIC_KEY } = require('./helpers/auth');
 
+jest.mock('../services/redis');
 jest.mock('../services/websocket', () => ({
   getIO: () => ({ to: () => ({ emit: jest.fn() }) }),
   initWebSocket: jest.fn(),

@@ -58,7 +58,7 @@ describe('sendOtp', () => {
     global.fetch.mockResolvedValue(infobipReply({
       groupName: 'REJECTED', name: 'REJECTED_NOT_ENOUGH_CREDITS', description: `refus pour ${PHONE_BE}`,
     }));
-    await expect(sendOtp(PHONE_BE, '482915')).rejects.toThrow('SMS delivery failed');
+    await expect(sendOtp(PHONE_BE, '482915')).rejects.toThrow('SMS non envoyé');
     const logged = JSON.stringify(logError.mock.calls);
     expect(logged).toContain('REJECTED_NOT_ENOUGH_CREDITS');
     expect(logged).not.toContain('470000001');
@@ -67,6 +67,6 @@ describe('sendOtp', () => {
 
   it('une erreur HTTP est un échec', async () => {
     global.fetch.mockResolvedValue(infobipReply(undefined, { ok: false, httpStatus: 401 }));
-    await expect(sendOtp(PHONE_BE, '482915')).rejects.toThrow('SMS delivery failed');
+    await expect(sendOtp(PHONE_BE, '482915')).rejects.toThrow('SMS non envoyé');
   });
 });

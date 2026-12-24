@@ -9,10 +9,7 @@ jest.mock('../services/websocket', () => ({
   isOnline: jest.fn().mockReturnValue(true),
 }));
 
-jest.mock('../services/redis', () => ({
-  getRedis: () => ({ incr: jest.fn().mockResolvedValue(1), expire: jest.fn().mockResolvedValue(1) }),
-  initRedis: jest.fn(),
-}));
+jest.mock('../services/redis');
 
 let app;
 
@@ -27,6 +24,14 @@ const BUNDLE = {
     { id: 2, pub: 'b3BrMg==' },
   ],
 };
+
+/** Conversation entre deux comptes : sans elle, pas de clés. */
+async function converse(u1, u2) {
+  const { rows } = await pool.query(
+    'INSERT INTO conversations (participant_a, participant_b) VALUES ($1, $2) RETURNING id',
+    [u1.id, u2.id].sort());
+  return rows[0].id;
+}
 
 beforeAll(async () => {
   await initDB();
@@ -145,7 +150,8 @@ describe('PUT /api/keys/bundle', () => {
 describe('GET /api/keys/bundle/:userId', () => {
   it('returns bundle with one OPK and consumes it', async () => {
     const { token: aliceToken, user: alice } = await createUserAndLogin(app, '+32471000001');
-    const { token: bobToken } = await createUserAndLogin(app, '+32471000002');
+    const { token: bobToken, user: bob } = await createUserAndLogin(app, '+32471000002');
+    await converse(alice, bob);
 
     await request(app)
       .put('/api/keys/bundle')
@@ -174,9 +180,26 @@ describe('GET /api/keys/bundle/:userId', () => {
     expect(res3.body.opk).toBeNull();
   });
 
+  it('un contact ne vide pas les clés d\'un autre : 5 par jour, puis plus aucune', async () => {
+    const { token: aliceToken, user: alice } = await createUserAndLogin(app, '+32471000001');
+    const { token: bobToken, user: bob } = await createUserAndLogin(app, '+32471000002');
+    await converse(alice, bob);
+    await request(app).put('/api/keys/bundle').set('Authorization', `Bearer ${aliceToken}`)
+      .send({ ...BUNDLE, oneTimePreKeys: Array.from({ length: 10 }, (_, i) => ({ id: i + 1, pub: 'b3Br' })) });
+
+    const taken = [];
+    for (let i = 0; i < 7; i++) {
+      const res = await request(app).get(`/api/keys/bundle/${alice.id}`).set('Authorization', `Bearer ${bobToken}`);
+      expect(res.status).toBe(200);          // la session peut toujours s'établir
+      taken.push(res.body.opk?.id ?? null);
+    }
+    expect(taken).toEqual([1, 2, 3, 4, 5, null, null]);
+  });
+
   it('returns bundle without OPK when pool is empty', async () => {
     const { token: aliceToken, user: alice } = await createUserAndLogin(app, '+32471000001');
-    const { token: bobToken } = await createUserAndLogin(app, '+32471000002');
+    const { token: bobToken, user: bob } = await createUserAndLogin(app, '+32471000002');
+    await converse(alice, bob);
 
     await request(app)
       .put('/api/keys/bundle')
@@ -192,8 +215,9 @@ describe('GET /api/keys/bundle/:userId', () => {
   });
 
   it('returns 404 if no bundle exists for user', async () => {
-    const { token } = await createUserAndLogin(app, '+32471000001');
+    const { token, user } = await createUserAndLogin(app, '+32471000001');
     const { user: stranger } = await createUserAndLogin(app, '+32471000002');
+    await converse(user, stranger);
 
     const res = await request(app)
       .get(`/api/keys/bundle/${stranger.id}`)

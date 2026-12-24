@@ -9,8 +9,10 @@ function deterministicPhoneHash(phone, pepper) {
 }
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
-const { getRedis } = require('../services/redis');
+const { consume } = require('../services/quota');
+const { UNREAD_SQL } = require('../services/unread');
 
+const FIND_MAX_PER_DAY = 100;
 const MATCH_MAX_PER_REQUEST = 250;    // reste sous la limite de 10 ko du corps JSON
 const MATCH_MAX_PER_DAY = 5000;
 const E164_RE = /^\+[1-9]\d{6,14}$/;
@@ -22,13 +24,28 @@ router.use(authenticate);
  * Body: { phone: "+32471234567" }
  * Finds a user by phone number and creates/returns a conversation.
  * The phone number is hashed before lookup — server never sees it in clear.
+ *
+ * Même plafond quotidien que /match, pour la même raison. La conversation
+ * n'apparaît chez l'autre qu'au premier message : être « essayé » par un
+ * inconnu ne laisse rien dans sa liste.
  */
 router.post('/find', async (req, res) => {
   try {
     const { phone } = req.body;
-    if (!phone) return res.status(400).json({ error: 'Phone required' });
+    const cleaned = typeof phone === 'string' ? phone.replace(/[\s-]/g, '') : '';
+    if (!E164_RE.test(cleaned)) return res.status(400).json({ error: 'Numéro de téléphone invalide' });
 
-    const cleaned = phone.replace(/\s+/g, '').replace(/-/g, '');
+    let used;
+    try {
+      used = await consume(`contacts:find:${req.userId}`);
+    } catch (err) {
+      logger.warn('contacts/find : quota indisponible', { error: err.message });
+      return res.status(503).json({ error: 'Recherche momentanément indisponible.' });
+    }
+    if (used > FIND_MAX_PER_DAY) {
+      return res.status(429).json({ error: 'Trop de numéros recherchés aujourd\'hui. Réessayez demain.' });
+    }
+
     const searchHash = deterministicPhoneHash(cleaned, process.env.SERVER_PEPPER);
 
     const { rows } = await pool.query(
@@ -39,24 +56,20 @@ router.post('/find', async (req, res) => {
     );
 
     if (rows.length === 0) {
-      return res.status(404).json({ error: 'User not found or not registered on ROPE' });
+      return res.status(404).json({ error: 'Ce numéro n\'est pas inscrit sur ROPE.' });
     }
     const found = rows[0];
 
     // Ensure conversation exists (canonical order to avoid duplicates)
     const [a, b] = [req.userId, found.id].sort();
     const { rows: convRows } = await pool.query(
-      `INSERT INTO conversations (participant_a, participant_b)
-       VALUES ($1, $2)
-       ON CONFLICT (participant_a, participant_b) DO NOTHING
+      `INSERT INTO conversations (participant_a, participant_b, created_by)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (participant_a, participant_b) DO UPDATE
+         SET created_by = CASE WHEN conversations.created_by = $3 THEN conversations.created_by END
        RETURNING id`,
-      [a, b]
+      [a, b, req.userId]
     );
-
-    const convId = convRows[0]?.id || (await pool.query(
-      'SELECT id FROM conversations WHERE participant_a = $1 AND participant_b = $2',
-      [a, b]
-    )).rows[0].id;
 
     res.json({
       user: {
@@ -65,11 +78,11 @@ router.post('/find', async (req, res) => {
         phoneLast4: found.phone_last4,
         publicKey: found.public_key,
       },
-      conversationId: convId,
+      conversationId: convRows[0].id,
     });
   } catch (err) {
     logger.error('contacts/find error', { error: err.message });
-    res.status(500).json({ error: 'Search failed' });
+    res.status(500).json({ error: 'Recherche impossible. Réessayez dans un instant.' });
   }
 });
 
@@ -97,10 +110,7 @@ router.post('/match', async (req, res) => {
 
     let used;
     try {
-      const redis = getRedis();
-      const key = `contacts:match:${req.userId}`;
-      used = await redis.incrBy(key, phones.length);
-      if (used === phones.length) await redis.expire(key, 24 * 60 * 60);
+      used = await consume(`contacts:match:${req.userId}`, phones.length);
     } catch (err) {
       logger.warn('contacts/match : quota indisponible', { error: err.message });
       return res.status(503).json({ error: 'Synchronisation momentanément indisponible.' });
@@ -139,6 +149,7 @@ router.post('/match', async (req, res) => {
  * Un contact qui a supprimé son compte reste listé avec contact_deleted = true
  * (nom et numéro déjà anonymisés) : les messages reçus restent sur le téléphone
  * du correspondant, qui doit pouvoir les relire et les supprimer.
+ * unread_count : messages reçus et pas encore lus (services/unread.js).
  */
 router.get('/conversations', async (req, res) => {
   try {
@@ -154,13 +165,17 @@ router.get('/conversations', async (req, res) => {
                ORDER BY sent_at DESC LIMIT 1) as last_ciphertext,
               (SELECT sent_at FROM messages m
                WHERE m.conversation_id = c.id
-               ORDER BY sent_at DESC LIMIT 1) as last_message_at
+               ORDER BY sent_at DESC LIMIT 1) as last_message_at,
+              (SELECT COUNT(*)::int FROM messages m
+               WHERE m.conversation_id = c.id AND m.sender_id <> $1 AND ${UNREAD_SQL}) as unread_count
        FROM conversations c
        JOIN users u ON u.id = CASE
          WHEN c.participant_a = $1 THEN c.participant_b
          ELSE c.participant_a
        END
        WHERE (c.participant_a = $1 OR c.participant_b = $1)
+         AND (c.created_by IS NULL OR c.created_by = $1
+              OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id))
        ORDER BY last_message_at DESC NULLS LAST`,
       [req.userId]
     );

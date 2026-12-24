@@ -3,10 +3,11 @@ const logger = require('./logger');
 
 const expo = new Expo();
 
-async function sendPushNotifications(tokens, { title, body, data = {} }) {
+/** `badge` : nombre de messages non lus, affiché sur l'icône de l'app (iOS). */
+async function sendPushNotifications(tokens, { title, body, badge, data = {} }) {
   const messages = tokens
     .filter(token => Expo.isExpoPushToken(token))
-    .map(to => ({ to, sound: 'default', title, body, data }));
+    .map(to => ({ to, sound: 'default', title, body, badge, data }));
 
   if (messages.length === 0) return;
 

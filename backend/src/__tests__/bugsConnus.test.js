@@ -1,18 +1,16 @@
 /**
- * BUGS CONNUS — comportements attendus qui NE PASSENT PAS aujourd'hui.
+ * BUGS CONNUS. Un bug du serveur trouvé mais pas encore corrigé s'écrit ici,
+ * tel qu'il devrait passer, en `test.failing` : vert TANT QUE le bug est là,
+ * rouge dès qu'il est corrigé, signal pour passer le cas en `test`.
  *
- * Chaque cas est écrit tel qu'il devrait passer une fois le défaut corrigé, et
- * marqué `test.failing` : Jest le considère vert TANT QUE le bug est là, et le
- * fait virer au rouge dès qu'il est corrigé — signal pour remplacer
- * `test.failing` par `test` et faire entrer le cas dans la suite normale.
- *
- * Audit du 26/08/2026. CRIT-1, HAUT-1 à HAUT-4 : corrigés, leurs tests sont
- * passés dans les suites normales (auth.test.js et src/__tests__ côté mobile).
+ * Audit du 26/08/2026 : tout est corrigé depuis le 24/12/2026. Les cas restent
+ * comme garde-fous.
  */
 const request = require('supertest');
 const { createApp } = require('../app');
 const { pool } = require('../models/db');
 const { initRedis } = require('../services/redis');
+const { purgeExpiredOtpCodes } = require('../services/cron');
 const { createUserAndLogin, TEST_PUBLIC_KEY } = require('./helpers/auth');
 
 let app;
@@ -26,14 +24,10 @@ beforeAll(async () => {
 afterAll(async () => { await pool.end(); });
 
 // ────────────────────────────────────────────────────────────────────────────
-describe('🟠 entrées malformées : 500 au lieu de 400', () => {
+describe('entrées malformées : 400, jamais 500', () => {
   /**
-   * Aucune validation de format avant la requête SQL : PostgreSQL lève
-   * (uuid invalide, NaN dans LIMIT, timestamp illisible, entier attendu) et
-   * l'erreur ressort en 500. Un 500 est un défaut serveur ; ici l'entrée est
-   * fautive, la réponse doit être 400. Effets de bord : bruit dans les
-   * alertes, et un client ne peut pas distinguer « ma requête est mauvaise »
-   * de « le serveur est cassé ».
+   * Sans contrôle avant la requête SQL, PostgreSQL lève et l'erreur ressort en
+   * 500. L'app retente un 500, jamais un 400 (services/validate.js).
    */
   let token, convId, autreToken;
 
@@ -50,49 +44,49 @@ describe('🟠 entrées malformées : 500 au lieu de 400', () => {
     convId = res.body.conversationId;
   });
 
-  test.failing('GET /api/messages/:id?limit=abc → 400', async () => {
+  test('GET /api/messages/:id?limit=abc → 400', async () => {
     const res = await request(app)
       .get(`/api/messages/${convId}?limit=abc`)
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(400);
   });
 
-  test.failing('GET /api/messages/:id?before=pas-une-date → 400', async () => {
+  test('GET /api/messages/:id?before=pas-une-date → 400', async () => {
     const res = await request(app)
       .get(`/api/messages/${convId}?before=pas-une-date`)
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(400);
   });
 
-  test.failing('GET /api/messages/:id avec un id non-UUID → 400', async () => {
+  test('GET /api/messages/:id avec un id non-UUID → 400', async () => {
     const res = await request(app)
       .get('/api/messages/pas-un-uuid')
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(400);
   });
 
-  test.failing('DELETE /api/messages/:id avec un id non-UUID → 400', async () => {
+  test('DELETE /api/messages/:id avec un id non-UUID → 400', async () => {
     const res = await request(app)
       .delete('/api/messages/pas-un-uuid')
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(400);
   });
 
-  test.failing('GET /api/keys/bundle/:userId non-UUID → 400', async () => {
+  test('GET /api/keys/bundle/:userId non-UUID → 400', async () => {
     const res = await request(app)
       .get('/api/keys/bundle/pas-un-uuid')
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(400);
   });
 
-  test.failing('GET /api/keys/identity/:userId non-UUID → 400', async () => {
+  test('GET /api/keys/identity/:userId non-UUID → 400', async () => {
     const res = await request(app)
       .get('/api/keys/identity/pas-un-uuid')
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(400);
   });
 
-  test.failing('PUT /api/keys/bundle avec spkId non entier → 400', async () => {
+  test('PUT /api/keys/bundle avec spkId non entier → 400', async () => {
     const res = await request(app)
       .put('/api/keys/bundle')
       .set('Authorization', `Bearer ${token}`)
@@ -100,7 +94,7 @@ describe('🟠 entrées malformées : 500 au lieu de 400', () => {
     expect(res.status).toBe(400);
   });
 
-  test.failing('PUT /api/keys/bundle avec une OPK sans champ pub → 400', async () => {
+  test('PUT /api/keys/bundle avec une OPK sans champ pub → 400', async () => {
     const res = await request(app)
       .put('/api/keys/bundle')
       .set('Authorization', `Bearer ${token}`)
@@ -111,7 +105,7 @@ describe('🟠 entrées malformées : 500 au lieu de 400', () => {
     expect(res.status).toBe(400);
   });
 
-  test.failing('POST /api/messages avec un expiresIn démesuré → 400', async () => {
+  test('POST /api/messages avec un expiresIn démesuré → 400', async () => {
     const res = await request(app)
       .post('/api/messages')
       .set('Authorization', `Bearer ${token}`)
@@ -130,7 +124,7 @@ describe('🟠 entrées malformées : 500 au lieu de 400', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-describe('🟠 suppression de compte : données résiduelles (RGPD art. 17)', () => {
+describe('suppression de compte : données résiduelles (RGPD art. 17)', () => {
   /**
    * Corrigé : DELETE /api/account purge aussi device_tokens, device_keys,
    * one_time_prekeys et les sessions X3DH (détail dans accountPurge.test.js).
@@ -183,18 +177,13 @@ describe('🟠 suppression de compte : données résiduelles (RGPD art. 17)', ()
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-describe('🟡 les OPKs d\'un inconnu sont épuisables à distance', () => {
+describe('les clés à usage unique d\'un inconnu', () => {
   /**
-   * GET /api/keys/bundle/:userId consomme une prékey à chaque appel, sans
-   * vérifier que l'appelant a une conversation avec la cible ni limiter la
-   * cadence. N'importe quel compte authentifié peut vider le stock de
-   * n'importe qui : les X3DH suivants se font alors sans OPK, ce qui affaiblit
-   * la forward secrecy de l'établissement de session.
-   *
-   * Correctif : limiter la consommation par (appelant, cible) et exiger une
-   * conversation existante.
+   * GET /api/keys/bundle/:userId en consomme une. Vider le stock d'un compte
+   * affaiblirait ses prochaines sessions : il faut une conversation avec lui, et
+   * le nombre par paire est plafonné (keys.test.js).
    */
-  test.failing('un tiers sans conversation ne peut pas consommer les OPKs', async () => {
+  test('un tiers sans conversation ne peut pas consommer les OPKs', async () => {
     const cible = await createUserAndLogin(app, uniquePhone());
     const tiers = await createUserAndLogin(app, uniquePhone());
 
@@ -216,20 +205,14 @@ describe('🟡 les OPKs d\'un inconnu sont épuisables à distance', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-describe('🟡 rétention des codes OTP', () => {
-  /**
-   * Rien ne purge `otp_codes` : la table grossit indéfiniment avec des hashs
-   * de numéros et des empreintes bcrypt. Un cron existe déjà pour les messages
-   * expirés (services/cron.js) — il devrait couvrir les OTP consommés ou
-   * périmés (politique de rétention annoncée dans docs/DEPLOIEMENT.md : 30 jours max).
-   */
-  test.failing('aucun code expiré depuis plus d\'une heure ne subsiste', async () => {
+describe('rétention des codes OTP', () => {
+  test('la purge (services/cron.js) ne laisse aucun code expiré', async () => {
     await pool.query(
       `INSERT INTO otp_codes (phone_hash, code_hash, expires_at, created_at)
        VALUES ('hash-de-test-retention', 'bcrypt-de-test', NOW() - INTERVAL '2 hours', NOW() - INTERVAL '2 hours')`,
     );
-    const { rows } = await pool.query(
-      "SELECT COUNT(*) FROM otp_codes WHERE expires_at < NOW() - INTERVAL '1 hour'");
+    await purgeExpiredOtpCodes();
+    const { rows } = await pool.query('SELECT COUNT(*) FROM otp_codes WHERE expires_at < NOW()');
     expect(parseInt(rows[0].count)).toBe(0);
   });
 });
