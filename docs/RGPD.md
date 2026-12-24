@@ -30,7 +30,7 @@ Particulier résidant en Belgique, sans activité commerciale. Contact : privacy
 - Nom d'affichage (optionnel, choisi par l'utilisateur)
 - Clé publique de l'appareil
 - Messages chiffrés (ciphertext) — contenu illisible par nos soins
-- Horodatages d'envoi/réception
+- Horodatages d'envoi/réception/lecture (le nombre de messages non lus en est déduit)
 
 **Ce que nous ne collectons PAS :**
 - Numéro de téléphone en clair
@@ -61,7 +61,7 @@ Particulier résidant en Belgique, sans activité commerciale. Contact : privacy
 |---|---|---|---|
 | UpCloud Oy (Finlande) | 🇩🇪 UE (serveur à Francfort, Allemagne) | Hébergement serveur et base de données | DPA intégré aux CGU d'UpCloud, ISO 27001, sous-traitants = filiales à 100 % |
 | Infobip Ltd (Royaume-Uni, pays adéquat) | 🇪🇺 UE par défaut (centres de données de l'UE) ; son assistance peut y accéder depuis d'autres pays | Envoi des SMS de code | DPA intégré aux conditions d'Infobip ; région UE verrouillée demandée par écrit |
-| Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, aucun contenu) | Certification Data Privacy Framework UE–États-Unis |
+| Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, identifiant technique de conversation, nombre de messages non lus ; aucun contenu) | Certification Data Privacy Framework UE–États-Unis |
 
 Messages, clés et numéros (hachés) restent dans l'UE ; les services utilisés sont choisis dans l'UE autant que possible. Transferts hors UE possibles : ceux du tableau (accès de l'assistance d'Infobip, notifications push via Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
 

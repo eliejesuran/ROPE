@@ -12,7 +12,7 @@ Production : serveur UpCloud à Francfort, API `https://api.ropeapp.eu`, site `h
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
 | Domaine | **Infomaniak** (Suisse, pays reconnu adéquat par l'UE) | Registrar et DNS ; le MX pointe vers la messagerie Infomaniak (adresses `support@`, `privacy@`) |
 | SMS OTP | **Infobip** (déjà intégré) ou un fournisseur européen | Contrat avec Infobip Ltd (Royaume-Uni, pays adéquat). Données dans ses centres de données de l'UE par défaut (DPA, art. 6.2), mais support possible depuis hors UE : demander par écrit la région UE verrouillée |
-| Push notifications | **Expo Push Service** (intermédiaire US) | Seul le token opaque transite, pas de contenu |
+| Push notifications | **Expo Push Service** (intermédiaire US) | Jeton de l'appareil, texte générique, identifiant de conversation et nombre de non lus : pas de contenu |
 | Object storage (futures pièces jointes) | **UpCloud Managed Object Storage** (région EU) | Compatible S3 |
 | Monitoring | **Grafana Cloud EU** (région Frankfurt) ou self-hosted | Stack Grafana+Prometheus sur le VPS |
 | Backups | Exports PostgreSQL chiffrés sur le serveur (`deploy/backup.sh`) + copie sur le Mac ; **UpCloud Simple Backup** (disque entier) en option | Chiffrement **age** (X25519 + ChaCha20-Poly1305) avant écriture, clé privée jamais sur le serveur |

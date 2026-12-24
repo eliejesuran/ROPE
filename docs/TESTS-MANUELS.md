@@ -18,9 +18,21 @@ eas build --profile development --platform ios   # nécessite Apple Developer (9
 Test :
 1. iPhone A connecté → passer en arrière-plan (ou couper le WiFi)
 2. iPhone B envoie un message → iPhone A doit recevoir une notification push
-3. Tapper la notif → l'app s'ouvre sur la bonne conversation (⚠ bug ouvert n° 1 : l'app s'ouvre, mais sur la liste)
+3. Toucher la notification → l'app s'ouvre sur la bonne conversation, qu'elle ait été en arrière-plan ou fermée
 4. Vérifier côté backend : `SELECT * FROM device_tokens;` doit contenir le token Expo
 5. Au logout iPhone A → token supprimé de `device_tokens`
+
+Au simulateur, qui ne reçoit pas de vraie notification : `xcrun simctl push <udid> be.eliejesuran.rope push.json`, avec
+```json
+{"aps":{"alert":{"title":"Nouveau message","body":"Vous avez reçu un message chiffré."},"badge":3,"sound":"default"},"body":{"conversationId":"<uuid>"}}
+```
+
+## Messages non lus
+1. iPhone A verrouillé ou sur l'écran d'accueil → B envoie 3 messages → pastille rouge « 3 » sur l'icône de A, dès la première seconde (notifications autorisées)
+2. A ouvre l'app → la ligne de B est légèrement bleutée, le nom en gras, « 3 » en gris à droite
+3. A ouvre la conversation, revient à la liste, puis à l'écran d'accueil → plus de compteur ni de pastille
+4. A lit la conversation de B pendant que C écrit → au retour, seule la ligne de C est mise en évidence
+5. Déconnexion → la pastille disparaît
 
 ## Messages éphémères
 1. Ouvrir une conversation → appuyer sur le bouton `∞` à gauche de l'input → passer à `🔥1h`
@@ -47,8 +59,8 @@ Test :
 
 ## Rotation SPK / replenishment OPKs
 1. Après login, vérifier : `GET /api/keys/status` → `{ opkCount: 10, spkId: 1, spkCreatedAt: "..." }`
-2. Simuler OPKs bas : `DELETE FROM one_time_prekeys WHERE user_id = '...' AND key_id > 3;` → se déconnecter / reconnecter → `opkCount` doit remonter à 13 (10 nouveaux ajoutés)
-3. Simuler SPK ancien : `UPDATE device_keys SET spk_created_at = NOW() - INTERVAL '8 days' WHERE user_id = '...';` → reconnecter → `spk_id` doit passer à 2
+2. Simuler OPKs bas : `DELETE FROM one_time_prekeys WHERE user_id = '...' AND key_id > 3;` → fermer l'app et la rouvrir → `opkCount` doit remonter à 13 (10 nouveaux ajoutés)
+3. Simuler SPK ancien : `UPDATE device_keys SET spk_created_at = NOW() - INTERVAL '8 days' WHERE user_id = '...';` → fermer l'app et la rouvrir → `spk_id` doit passer à 2
 
 ## Nom, contacts, étoiles, apparence
 
@@ -62,4 +74,6 @@ Test :
 8. **Clavier** : ouvrir le clavier dans une conversation pleine → le dernier message reste visible
 9. **Dates** : une conversation de plusieurs jours montre « Hier », « Aujourd'hui » ou la date au-dessus du premier message de chaque jour
 10. **Copier** : appui long sur un message → « Copier » → coller dans une autre app. Un appui court ferme seulement le clavier
-11. **Rechercher** : conversation → `⋯` → « Rechercher un message ». « ete » trouve « Été ». Toucher un résultat ramène au message, encadré. Marche aussi en mode avion
+11. **Connexion** : taper `0470 12 34 56` → « Numéro complet : +32470123456 » s'affiche avant l'envoi (téléphone réglé sur la Belgique)
+12. **Ajouter un contact** : la conversation n'apparaît chez lui qu'au premier message
+13. **Rechercher** : conversation → `⋯` → « Rechercher un message ». « ete » trouve « Été ». Toucher un résultat ramène au message, encadré. Marche aussi en mode avion

@@ -89,6 +89,10 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | Séparateurs de jour entre les messages (Aujourd'hui, Hier, Lundi, Jeudi 3 décembre) | `dates.ts` (`dayLabel`, `startsNewDay`), `ChatScreen.tsx` |
 | Copier un message : appui long | `ChatScreen.tsx`, `expo-clipboard` |
 | Recherche dans une conversation, sur le téléphone, sans accents ni majuscules ; toucher un résultat y ramène | `search.ts`, `components/MessageSearch.tsx` |
+| Messages non lus : pastille rouge sur l'icône, ligne mise en évidence et compteur gris dans la liste. Compté par le serveur d'après `delivered_at` et `read_at`, donc juste aussi avec les apps plus anciennes | `backend/src/services/unread.js`, `push.js` (`badge`) ; `unread.ts`, `conversationCache.ts`, `ConversationListScreen.tsx` |
+| Toucher une notification ouvre sa conversation, app ouverte ou fermée | `App.tsx` |
+| Connexion avec un numéro national (`0470 …`) : le numéro complet est affiché avant l'envoi du code | `phone.ts` (`toE164In`), `region.ts`, `AuthScreen.tsx` |
+| Évaluation d'une version ordinateur : difficile, après le multi-appareils | `CLAUDE.md` |
 
 ## Bugs corrigés — audit crypto (12/06/2026) et suites
 
@@ -124,3 +128,13 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | 24 | 🟠 Élevé | ✅ Corrigé 24/12 | `composer.ts`, `ChatScreen.tsx` | Message envoyé deux fois quand le dernier mot était en cours de correction (suite du bug 18). La garde ne reconnaissait ni « parceque » → « parce que », ni « nonjour » → « bonjour », et c'était la version fautive qui partait | L'app attend 150 ms au plus la correction d'iOS et envoie le texte **corrigé**. Garde élargie (distance d'édition, 1,5 s). Contenu du champ lu dans une ref : un double appui n'envoie qu'une fois |
 | 25 | 🟠 Élevé | ✅ Corrigé 24/12 | `ChatScreen.tsx` | Après un envoi, ou à l'ouverture, le dernier message restait coupé sous le champ. `FlatList.scrollToEnd` calcule la fin d'après ses propres mesures, en retard sur l'écran | Un seul `scrollToBottom`, par la vue native. En bas : on y reste. Remonté dans l'historique : seul un nouveau message ramène en bas |
 | 26 | 🟠 Élevé | ✅ Corrigé 24/12 | `app.js`, `ChatScreen.tsx` | Message de plus de 7 500 caractères environ refusé avec une erreur 500 | 64 ko acceptés sur `/api/messages`, 10 000 caractères au plus dans le champ, 413 en clair au-delà |
+| 27 | 🔴 Critique | ✅ Corrigé 24/12 | `websocket.js`, `unread.js` | Un événement `message:read` sans contenu arrêtait le serveur : l'argument était lu dans la signature, hors de tout `try`. Et n'importe quel compte pouvait marquer lu le message d'autrui | `payload` lu prudemment, identifiant vérifié, réservé au destinataire |
+| 28 | 🔴 Critique | ✅ Corrigé 24/12 | `upkeep.ts`, `authController.js` | Déconnexion après 30 jours : jeton jamais renouvelé | Renouvelé au lancement et au retour dans l'app, une fois par jour. Refusé pour un compte supprimé |
+| 29 | 🟠 Élevé | ✅ Corrigé 24/12 | `upkeep.ts` | Clés publiées renouvelées seulement à la connexion, donc presque jamais | Entretien quotidien ; rien n'est publié si un autre téléphone a pris le compte |
+| 30 | 🟠 Élevé | ✅ Corrigé 24/12 | `socket.ts` | Pas de notification pendant 45 s au plus après avoir verrouillé le téléphone : iOS gèle l'app sans fermer la connexion, le serveur la croyait en ligne | Connexion fermée dès le passage en arrière-plan |
+| 31 | 🟠 Élevé | ✅ Corrigé 24/12 | `contacts.js`, `quota.js` | `/contacts/find` sans quota : numéros testables en série, et chaque essai créait une conversation chez l'autre | 100 par jour ; la conversation n'apparaît chez l'autre qu'au premier message |
+| 32 | 🟠 Élevé | ✅ Corrigé 24/12 | `keys.js` | Un inconnu pouvait vider les clés à usage unique d'un compte | Conversation exigée, 5 clés par jour et par paire |
+| 33 | 🟠 Élevé | ✅ Corrigé 24/12 | `validate.js`, routes | Erreurs affichées en anglais, et message technique renvoyé tel quel en cas de panne | Textes français ; `UserError` pour ce qui est écrit pour l'utilisateur, texte générique sinon |
+| 34 | 🟠 Élevé | ✅ Corrigé 24/12 | `App.tsx` | Toucher une notification ouvrait la liste, pas la conversation | `useLastNotificationResponse`, une seule fois par notification |
+| 35 | 🟡 Moyen | ✅ Corrigé 24/12 | `validate.js`, routes | Entrées mal formées : erreur 500 au lieu de 400 (9 cas) | Formats vérifiés avant la requête SQL |
+| 36 | 🟡 Moyen | ✅ Corrigé 24/12 | `AuthScreen.tsx` | Connexion : `0470…` refusé ; panne du serveur annoncée comme « Code invalide » | Indicatif tiré de la région du téléphone ; « Connexion impossible » en cas de panne |

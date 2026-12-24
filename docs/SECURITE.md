@@ -45,6 +45,7 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 - `mobile/src/services/messageStore.ts` — un fichier JSON par conversation dans `documentDirectory/msgstore/`, chiffré AES-256-GCM avec `msgstore_key` (SecureStore). Les entrées portent `expires_at` → les éphémères disparaissent aussi du store local, même hors-ligne.
 - Ses propres messages sans cache (autre appareil) → placeholder `[Envoyé depuis un autre appareil]`, jamais de tentative de déchiffrement.
 - Suppression de compte → `wipeAllCryptoState()` (IK, SPK, OPKs, états DR via le registre `conv_registry`) + `wipeMessageStore()` (RGPD).
+- **Notifications** : texte générique, identifiant de conversation et nombre de messages non lus. Rien d'autre ne passe par Expo, Apple et Google.
 - `expo-notifications` réaligné `^56.0.17` → `~0.32.17` (version SDK 54 — l'ancienne cassait les types et risquait des erreurs natives dans Expo Go).
 
 ## File d'envoi (`outbox.ts`)
@@ -53,6 +54,12 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 - Il est chiffré **au moment de partir**, puis renvoyé tel quel : une clé Double Ratchet sert une fois. Il n'est rechiffré que si la session a été reconstruite entre-temps (l'`ekPub` a changé).
 - `client_id` : UUID tiré par l'app, unique par expéditeur. Le serveur reconnaît un renvoi et rend la première réponse, sans seconde notification. Il n'est rendu qu'à l'expéditeur.
 - Identité du contact changée depuis l'écriture : le message n'est pas envoyé tout seul, l'utilisateur décide. L'alerte 🔑 est gardée jusqu'à son affichage, même si le changement est découvert conversation fermée.
+
+## Session et clés renouvelées (`upkeep.ts`)
+
+- Au lancement et au retour dans l'app, une fois par jour au plus : le jeton de 30 jours est échangé contre un neuf, et les clés publiées sont entretenues. La session ne s'arrête qu'après 30 jours sans ouvrir l'app, une déconnexion, une suspension ou une suppression.
+- Clé signée (SPK) changée après 7 jours, clés à usage unique (OPK) recomplétées sous 5. Rien n'est publié si le serveur porte l'identité d'un autre téléphone.
+- **Clés d'un contact** (`GET /api/keys/bundle`) : il faut une conversation avec lui (403 sinon). 5 OPK par jour et par paire ; au-delà la session s'établit sans, comme le prévoit X3DH.
 
 ## Protocole de reset de session (fix complet du bug 8 — modèle Signal)
 
@@ -79,4 +86,5 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 - **Restent sur le téléphone** : surnoms donnés aux contacts, noms du carnet d'adresses, étoiles, ordre de tri. Fichiers chiffrés (`secureFiles.ts`), effacés par `wipeAllCryptoState()` et au changement de compte. Le serveur ne reçoit ni nom du carnet ni score.
 - **Nom de profil** (facultatif, 30 caractères) : envoyé au serveur (`PATCH /api/account/display-name`), visible des contacts. Ce nom n'est pas chiffré de bout en bout. Ordre d'affichage : surnom > carnet > nom de profil > numéro masqué (`contact.ts`).
 - **Synchronisation du carnet** : jamais sans action de l'utilisateur (interrupteur dans « Profil et réglages », puis accord du système). Les numéros partent en HTTPS vers `POST /api/contacts/match`, y sont hachés, comparés, puis oubliés : rien n'est stocké ni journalisé. Seuls les numéros trouvés reviennent. Arrêter la synchronisation efface les noms du carnet du téléphone.
-- **Contre l'énumération des numéros** : 250 numéros par requête, 5 000 par jour et par compte (Redis). Redis en panne = refus (503).
+- **Contre l'énumération des numéros** (quotas par compte et par jour, Redis) : carnet 5 000 numéros, 250 par requête ; ajout par numéro 100. Redis en panne = refus (503).
+- **Être ajouté ne se voit pas** : tant qu'aucun message n'est envoyé, la conversation n'existe que chez celui qui l'a créée (`conversations.created_by`).
