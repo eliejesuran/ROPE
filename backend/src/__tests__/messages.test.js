@@ -35,6 +35,84 @@ beforeEach(async () => {
   conversationId = res.body.conversationId;
 });
 
+// ── Renvoi après une coupure ──────────────────────────────────────────────────
+
+describe('POST /api/messages avec clientId (renvoi après une coupure)', () => {
+  const CLIENT_ID = '7b0f9f0e-3c1c-4a55-9d53-0f8b3a1c2d4e';
+  const send = (user, body = {}) => request(app)
+    .post('/api/messages')
+    .set('Authorization', `Bearer ${user.token}`)
+    .send({ conversationId, ciphertext: 'dGVzdA==', iv: 'aXY=', clientId: CLIENT_ID, ...body });
+  const stored = async () => (await pool.query('SELECT id, client_id FROM messages')).rows;
+
+  it('enregistré une seule fois, même réponse', async () => {
+    const first = await send(userA);
+    const second = await send(userA);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(200);
+    expect(second.body).toEqual(first.body);
+    expect(await stored()).toHaveLength(1);
+  });
+
+  it('deux essais simultanés : une seule ligne', async () => {
+    const all = await Promise.all([1, 2, 3, 4, 5].map(() => send(userA)));
+    expect(new Set(all.map(r => r.body.id)).size).toBe(1);
+    expect(all.map(r => r.status).sort()).toEqual([200, 200, 200, 200, 201]);
+    expect(await stored()).toHaveLength(1);
+  });
+
+  it('déjà parti puis bloqué : le renvoi n\'est pas annoncé comme refusé', async () => {
+    const first = await send(userA);
+    await pool.query('INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2)', [userB.user.id, userA.user.id]);
+    const second = await send(userA);
+    expect(second.status).toBe(200);
+    expect(second.body.id).toBe(first.body.id);
+  });
+
+  it('le même identifiant chez deux expéditeurs : deux messages', async () => {
+    await send(userA);
+    expect((await send(userB)).status).toBe(201);
+    expect(await stored()).toHaveLength(2);
+  });
+
+  it('sans clientId (anciennes versions) : chaque envoi compte', async () => {
+    await send(userA, { clientId: undefined });
+    await send(userA, { clientId: undefined });
+    expect(await stored()).toHaveLength(2);
+  });
+
+  it('clientId invalide → 400', async () => {
+    for (const clientId of ['abc', 42, {}]) {
+      expect((await send(userA, { clientId })).status).toBe(400);
+    }
+  });
+
+  it('rendu à l\'expéditeur seulement', async () => {
+    await send(userA);
+    const list = async (u) => (await request(app).get(`/api/messages/${conversationId}`)
+      .set('Authorization', `Bearer ${u.token}`)).body.messages;
+    expect((await list(userA))[0].client_id).toBe(CLIENT_ID);
+    expect((await list(userB))[0].client_id).toBeNull();
+  });
+});
+
+describe('taille d\'un message', () => {
+  const send = (ciphertext) => request(app)
+    .post('/api/messages')
+    .set('Authorization', `Bearer ${userA.token}`)
+    .send({ conversationId, ciphertext, iv: 'aXY=' });
+
+  it('10 000 caractères passent', async () => {
+    expect((await send('A'.repeat(40 * 1024))).status).toBe(201);
+  });
+
+  it('au-delà de 64 ko : 413 en clair, pas une erreur 500', async () => {
+    const res = await send('A'.repeat(70 * 1024));
+    expect(res.status).toBe(413);
+    expect(res.body.error).toBe('Message trop long');
+  });
+});
+
 // ── Send message ──────────────────────────────────────────────────────────────
 
 describe('POST /api/messages', () => {

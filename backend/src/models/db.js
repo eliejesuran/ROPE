@@ -93,6 +93,10 @@ const SCHEMA = `
   -- Ephemeral messages (Sprint 3)
   ALTER TABLE messages ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 
+  -- Identifiant d'envoi tiré par l'app : un message renvoyé après une coupure
+  -- est reconnu, et n'est pas enregistré deux fois. NULL = ancienne version.
+  ALTER TABLE messages ADD COLUMN IF NOT EXISTS client_id UUID;
+
   -- SPK rotation tracking (Sprint 3)
   ALTER TABLE device_keys ADD COLUMN IF NOT EXISTS spk_created_at TIMESTAMPTZ DEFAULT NOW();
 
@@ -142,6 +146,7 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, sent_at DESC);
   CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
   CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at) WHERE expires_at IS NOT NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client ON messages(sender_id, client_id) WHERE client_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_otp_phone ON otp_codes(phone_hash, expires_at);
   CREATE INDEX IF NOT EXISTS idx_opk_user ON one_time_prekeys(user_id);
   CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id);

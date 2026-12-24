@@ -43,6 +43,8 @@ function createApp() {
     }));
   }
 
+  // Un message chiffré dépasse vite 10 ko (base64, accents, emoji)
+  app.use('/api/messages', express.json({ limit: '64kb' }));
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/health', (req, res) => {
@@ -60,6 +62,13 @@ function createApp() {
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
   app.use((err, req, res, next) => {
+    // Requête illisible ou trop grosse (body-parser) : c'est un refus, pas une
+    // panne. L'app retente une erreur 500, jamais une 4xx
+    if (err.status >= 400 && err.status < 500) {
+      return res.status(err.status).json({
+        error: err.status === 413 ? 'Message trop long' : 'Requête invalide',
+      });
+    }
     logger.error('Unhandled error', { error: err.message, stack: err.stack });
     res.status(500).json({ error: 'Internal server error' });
   });

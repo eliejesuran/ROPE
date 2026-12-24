@@ -3,11 +3,22 @@ const { getIO, isOnline } = require('../services/websocket');
 const { sendPushNotifications } = require('../services/push');
 const logger = require('../services/logger');
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Message déjà enregistré sous cet identifiant d'envoi, ou undefined. */
+async function findSent(senderId, clientId) {
+  const { rows } = await pool.query(
+    'SELECT id, conversation_id, sent_at, expires_at FROM messages WHERE sender_id = $1 AND client_id = $2',
+    [senderId, clientId]
+  );
+  return rows[0];
+}
+
 // ── Send a message ────────────────────────────────────────────────────────────
 // The server ONLY receives ciphertext + IV. It cannot decrypt the message.
 exports.sendMessage = async (req, res) => {
   try {
-    const { conversationId, ciphertext, iv, ratchetHeader, expiresIn } = req.body;
+    const { conversationId, ciphertext, iv, ratchetHeader, expiresIn, clientId } = req.body;
     const senderId = req.userId;
 
     if (!conversationId || !ciphertext || !iv) {
@@ -21,6 +32,10 @@ exports.sendMessage = async (req, res) => {
       }
     }
 
+    if (clientId != null && !(typeof clientId === 'string' && UUID_RE.test(clientId))) {
+      return res.status(400).json({ error: 'clientId must be a UUID' });
+    }
+
     // Verify sender is a participant in this conversation
     const { rows: convRows } = await pool.query(
       `SELECT id, participant_a, participant_b FROM conversations
@@ -30,6 +45,21 @@ exports.sendMessage = async (req, res) => {
 
     if (!convRows.length) {
       return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    // Réponse perdue en route, l'app renvoie : même message, même réponse. Avant
+    // le contrôle des blocages : un message déjà parti n'est pas « refusé »
+    const already = (existing) => {
+      if (existing.conversation_id !== conversationId) {
+        return res.status(400).json({ error: 'clientId already used' });
+      }
+      return res.status(200).json({
+        id: existing.id, sentAt: existing.sent_at, expiresAt: existing.expires_at,
+      });
+    };
+    if (clientId) {
+      const existing = await findSent(senderId, clientId);
+      if (existing) return already(existing);
     }
 
     const conv = convRows[0];
@@ -58,11 +88,14 @@ exports.sendMessage = async (req, res) => {
       : null;
 
     const { rows: msgRows } = await pool.query(
-      `INSERT INTO messages (conversation_id, sender_id, ciphertext, iv, ratchet_header, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO messages (conversation_id, sender_id, ciphertext, iv, ratchet_header, expires_at, client_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (sender_id, client_id) WHERE client_id IS NOT NULL DO NOTHING
        RETURNING id, sent_at, expires_at`,
-      [conversationId, senderId, ciphertext, iv, ratchetHeader || null, expiresAt]
+      [conversationId, senderId, ciphertext, iv, ratchetHeader || null, expiresAt, clientId || null]
     );
+    // Deux essais du même envoi arrivés ensemble : le premier a tout fait
+    if (!msgRows.length) return already(await findSent(senderId, clientId));
 
     const message = msgRows[0];
 
@@ -121,15 +154,16 @@ exports.getMessages = async (req, res) => {
     if (!convRows.length) return res.status(403).json({ error: 'Forbidden' });
 
     const { rows: messages } = await pool.query(
-      `SELECT id, sender_id, ciphertext, iv, ratchet_header, sent_at, delivered_at, read_at, expires_at
+      `SELECT id, sender_id, ciphertext, iv, ratchet_header, sent_at, delivered_at, read_at, expires_at,
+              CASE WHEN sender_id = $3 THEN client_id END AS client_id
        FROM messages
        WHERE conversation_id = $1
          AND deleted_at IS NULL
          AND (expires_at IS NULL OR expires_at > NOW())
-         ${before ? 'AND sent_at < $3' : ''}
+         ${before ? 'AND sent_at < $4' : ''}
        ORDER BY sent_at DESC
        LIMIT $2`,
-      before ? [conversationId, Math.min(Number(limit), 100), before] : [conversationId, Math.min(Number(limit), 100)]
+      [conversationId, Math.min(Number(limit), 100), userId, ...(before ? [before] : [])]
     );
 
     // Mark as delivered
