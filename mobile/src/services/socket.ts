@@ -9,6 +9,13 @@ let socket: Socket | null = null;
 
 // Module-level — added once, not on every connectSocket() call (fixes the listener leak)
 AppState.addEventListener('change', (state) => {
+  // App quittée ou téléphone verrouillé : le dire au serveur. iOS gèle l'app sans
+  // fermer la connexion, et le serveur nous croirait en ligne jusqu'à 45 s : les
+  // messages reçus entre-temps n'auraient ni notification ni pastille.
+  if (state === 'background') {
+    socket?.disconnect();
+    return;
+  }
   if (state === 'active' && socket && !socket.connected) {
     console.log('[Socket] App active, reconnecting...');
     socket.connect();
@@ -28,7 +35,11 @@ export async function connectSocket(): Promise<Socket> {
   }
 
   const s = io(BASE_URL, {
-    auth: { token },
+    // Relu à chaque connexion : le jeton est renouvelé en cours de route (upkeep.ts)
+    auth: (send) => {
+      SecureStore.getItemAsync('auth_token')
+        .then(current => send({ token: current ?? token }), () => send({ token }));
+    },
     transports: ['websocket'],
     reconnection: true,
     reconnectionDelay: 2000,
@@ -42,8 +53,11 @@ export async function connectSocket(): Promise<Socket> {
   if (reconnectCb)  s.on('connect', reconnectCb);
 
   s.on('connect', () => setOffline(false));
-  // Socket coupé : le réseau, ou lui seul ? Une requête tranche
-  s.on('disconnect', () => { api.ping().catch(() => {}); });
+  // Socket coupé : le réseau, ou lui seul ? Une requête tranche, sauf si c'est
+  // nous qui l'avons coupé (app en arrière-plan)
+  s.on('disconnect', (reason) => {
+    if (reason !== 'io client disconnect') api.ping().catch(() => {});
+  });
 
   // Handler permanent : 'connect_error' est réémis à CHAQUE tentative de
   // reconnexion, pas seulement à la première. Seule une erreur

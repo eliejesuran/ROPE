@@ -15,6 +15,7 @@ module.exports = {
     '^expo-crypto$':              '<rootDir>/src/__tests__/__mocks__/expo-crypto.ts',
     '^expo-file-system/legacy$':  '<rootDir>/src/__tests__/__mocks__/expo-file-system-legacy.ts',
     '^expo-contacts$':            '<rootDir>/src/__tests__/__mocks__/expo-contacts.ts',
+    '^expo-notifications$':       '<rootDir>/src/__tests__/__mocks__/expo-notifications.ts',
     '^expo-sharing$':             '<rootDir>/src/__tests__/__mocks__/expo-sharing.ts',
     '^socket.io-client$':         '<rootDir>/src/__tests__/__mocks__/socket.io-client.ts',
     '^react-native$':             '<rootDir>/src/__tests__/__mocks__/react-native.ts',

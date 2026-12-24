@@ -17,7 +17,8 @@ import { refreshSync } from '../services/phonebook';
 import { getPrefs, setPrefs, type Prefs } from '../services/prefs';
 import { shortDate } from '../services/dates';
 import { toE164 } from '../services/phone';
-import { cacheConversations, getCachedConversations } from '../services/conversationCache';
+import { getCachedConversations, refreshConversations } from '../services/conversationCache';
+import { unreadLabel, unreadSpoken } from '../services/unread';
 import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
 import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
 import { Stars } from '../components/Stars';
@@ -32,6 +33,7 @@ interface Conversation {
   last_ciphertext: string | null;
   last_message_at: string | null;
   contact_deleted?: boolean;
+  unread_count?: number;       // absent si le serveur n'est pas à jour
 }
 
 // Compte supprimé : la conversation ne vaut que par ce qui reste sur ce
@@ -69,10 +71,8 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
 
   const loadConversations = useCallback(async () => {
     try {
-      const { conversations } = await api.contacts.conversations();
-      setConversations(await withoutEmptyDeleted(conversations));
+      setConversations(await withoutEmptyDeleted(await refreshConversations<Conversation>(user!.id)));
       setOffline(false);
-      cacheConversations(user!.id, conversations).catch(() => {});
     } catch (err: any) {
       console.warn('Failed to load conversations', err.message);
       setOffline(isTransient(err));
@@ -202,9 +202,10 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
 
   const renderItem = ({ item }: { item: Conversation }) => {
     const label = contactLabel(item, book);
+    const unread = item.unread_count ?? 0;
     return (
       <TouchableOpacity
-        style={styles.item}
+        style={[styles.item, unread > 0 && styles.itemUnread]}
         onPress={() => onOpenConversation(item, book)}
         accessibilityRole="button"
       >
@@ -215,17 +216,26 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         </View>
         <View style={styles.itemContent}>
           <View style={styles.nameLine}>
-            <Text style={styles.itemName} numberOfLines={1}>{label}</Text>
+            <Text style={[styles.itemName, unread > 0 && styles.itemNameUnread]} numberOfLines={1}>{label}</Text>
             <Stars count={stars[item.conversation_id] ?? 0} />
           </View>
-          <Text style={styles.itemPreview} numberOfLines={1}>
+          <Text style={[styles.itemPreview, unread > 0 && styles.itemPreviewUnread]} numberOfLines={1}>
             {item.contact_deleted ? 'Historique conservé sur ce téléphone'
               : item.last_ciphertext ? '🔒 Message chiffré' : 'Démarrer la conversation'}
           </Text>
         </View>
-        {item.last_message_at && (
-          <Text style={styles.itemTime}>{shortDate(item.last_message_at)}</Text>
-        )}
+        <View style={styles.itemEnd}>
+          {item.last_message_at && (
+            <Text style={styles.itemTime}>{shortDate(item.last_message_at)}</Text>
+          )}
+          {unread > 0 && (
+            <View style={styles.count}>
+              <Text style={styles.countText} accessibilityLabel={unreadSpoken(unread)}>
+                {unreadLabel(unread)}
+              </Text>
+            </View>
+          )}
+        </View>
       </TouchableOpacity>
     );
   };
@@ -383,7 +393,7 @@ const useStyles = makeStyles(t => ({
   },
   searchBtnText: { color: t.onAccent, fontSize: 24, fontWeight: '400' },
   disabled: { opacity: 0.45 },
-  sortBar: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8 },
+  sortBar: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
   sortBtn: {
     minHeight: TOUCH, paddingHorizontal: 16, borderRadius: TOUCH / 2,
     alignItems: 'center', justifyContent: 'center',
@@ -396,6 +406,7 @@ const useStyles = makeStyles(t => ({
     paddingHorizontal: 16, paddingVertical: 12,
     borderBottomWidth: 1, borderBottomColor: t.line,
   },
+  itemUnread: { backgroundColor: t.infoBg },
   avatar: {
     width: 48, height: 48, borderRadius: 24, backgroundColor: t.avatar,
     alignItems: 'center', justifyContent: 'center', marginRight: 12,
@@ -404,8 +415,16 @@ const useStyles = makeStyles(t => ({
   itemContent: { flex: 1 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
   itemName: { flexShrink: 1, color: t.text, fontSize: 17, fontWeight: '600' },
+  itemNameUnread: { fontWeight: '800' },
   itemPreview: { color: t.textFaint, fontSize: 14 },
-  itemTime: { color: t.textFaint, fontSize: 13, marginLeft: 8 },
+  itemPreviewUnread: { color: t.textSoft },
+  itemEnd: { alignItems: 'flex-end', gap: 5, marginLeft: 8 },
+  itemTime: { color: t.textFaint, fontSize: 13 },
+  count: {
+    minWidth: 28, minHeight: 28, borderRadius: 14, paddingHorizontal: 8,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: t.border,
+  },
+  countText: { color: t.textSoft, fontSize: 16, fontWeight: '600' },
   section: {
     color: t.textSoft, fontSize: 13, fontWeight: '600', textTransform: 'uppercase',
     letterSpacing: 0.8, paddingHorizontal: 16, paddingTop: 24, paddingBottom: 8,

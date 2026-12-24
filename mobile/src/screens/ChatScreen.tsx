@@ -22,6 +22,7 @@ import {
   getPlaintext, setPlaintext, getHistory, rememberMeta, deleteConversationStore,
 } from '../services/messageStore';
 import { createCatchUp, fetchMissed, type CatchUp } from '../services/catchUp';
+import { refreshConversations } from '../services/conversationCache';
 import { contactLabel, originalName } from '../services/contact';
 import { getContactBook, setNickname, type ContactBook } from '../services/contactBook';
 import { createEchoGuard } from '../services/composer';
@@ -125,6 +126,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const atBottom = useRef(true);                   // l'utilisateur n'est pas remonté dans l'historique
   const dragged = useRef(false);                   // défilement dû au doigt, pas à l'app
   const lastRow = useRef<string | undefined>(undefined);
+  const countStale = useRef(true);                 // la pastille de l'icône est à recalculer
   const identityRecheckDone = useRef(false);       // one identity re-check per mount
   const identityRecheckRef = useRef<(() => void) | null>(null);
   const convId = conversation.conversation_id;
@@ -215,6 +217,12 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     setLoading(false);
   }, [convId, showMessages]);
 
+  // Conversation lue ici, messages arrivés ailleurs : la pastille suit
+  const refreshCount = useCallback(() => {
+    countStale.current = false;
+    refreshConversations(user!.id, convId).catch(() => { countStale.current = true; });
+  }, [convId, user]);
+
   // One catch-up pass. Throws when the server can't be reached: createCatchUp
   // decides when to run it, and retries it (services/catchUp.ts).
   const loadMissed = useCallback(async () => {
@@ -230,13 +238,14 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       }
       await rememberMeta(convId, raw);
       showMessages(decrypted);
+      if (countStale.current) refreshCount();
     } catch (err: any) {
       console.warn('Failed to load messages', err.message);
       throw err;
     } finally {
       setLoading(false);
     }
-  }, [convId, decrypt, showMessages]);
+  }, [convId, decrypt, showMessages, refreshCount]);
 
   // Pagination: fetch the previous page when the user scrolls to the top
   const loadOlder = useCallback(async () => {
@@ -293,6 +302,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     // Network back: a session that could not be established offline comes first,
     // messages can't be decrypted without it
     const resume = async () => {
+      countStale.current = true;
       if (sessionFailed.current) await establishSession();
       await catchUp.request();
     };
@@ -322,7 +332,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     })();
 
     onNewMessage(async (msg: any) => {
-      if (msg.conversationId !== convId) return;
+      if (msg.conversationId !== convId) { refreshCount(); return; }
       const normalised: Message = {
         id:             msg.id,
         sender_id:      msg.senderId || msg.sender_id,
@@ -353,8 +363,9 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     // Filet de sécurité seulement : le socket livre les messages en temps réel.
     // On ne rafraîchit par polling que lorsque le socket est déconnecté, pour
     // ne pas consommer le quota de requêtes à chaque ouverture de conversation.
+    // Jamais en arrière-plan (Android) : ce qui est récupéré compte comme lu.
     const pollId = setInterval(() => {
-      if (!getSocket()?.connected) catchUp.request();
+      if (AppState.currentState === 'active' && !getSocket()?.connected) catchUp.request();
     }, 8000);
     // 🔥 countdowns are computed at render time — tick to refresh them
     const tickId = setInterval(() => setTick(t => t + 1), 30000);

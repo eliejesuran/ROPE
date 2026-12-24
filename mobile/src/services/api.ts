@@ -70,7 +70,7 @@ async function request<T>(
     }
     setOffline(false);
     if (!res.ok) {
-      throw new ApiError(data.error || 'Request failed', res.status >= 500 || res.status === 429, res.status);
+      throw new ApiError(data.error || 'Échec de la demande', res.status >= 500 || res.status === 429, res.status);
     }
     return data;
   } finally {
@@ -96,6 +96,9 @@ export const api = {
         '/api/auth/verify-otp',
         { method: 'POST', body: JSON.stringify({ phone, code, publicKey }) }
       ),
+
+    /** Nouveau jeton de 30 jours, contre l'actuel. */
+    refresh: () => request<{ token: string }>('/api/auth/refresh', { method: 'POST' }),
   },
 
   contacts: {

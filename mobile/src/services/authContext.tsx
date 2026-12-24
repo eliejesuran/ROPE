@@ -2,20 +2,19 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { api } from './api';
 import {
   getOrCreateDeviceKeypair,
   getOrCreateSignedPreKey,
-  rotateSignedPreKey,
   generateOneTimePreKeys,
   wipeAllCryptoState,
 } from './crypto';
 import { wipeMessageStore } from './messageStore';
 import { outbox } from './outbox';
 import { connectSocket, disconnectSocket, onAuthRejected } from './socket';
-
-const SPK_MAX_AGE_DAYS = 7;
+import { clearBadge } from './conversationCache';
+import { renewKeys, upkeep, upkeepDone } from './upkeep';
 
 // Same normalisation as the backend so the owner check survives formatting
 // differences ("+32 475..." vs "+32475...").
@@ -54,6 +53,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => outbox.stop();
   }, [userId]);
 
+  // Jeton, clés et notifications, au lancement puis au retour dans l'app
+  useEffect(() => {
+    if (!userId) return;
+    upkeep(userId);
+    registerPushToken({ ask: false });
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') upkeep(userId);
+    });
+    return () => sub.remove();
+  }, [userId]);
+
   useEffect(() => {
     // Jeton refusé, au démarrage ou plus tard : retour à la connexion. Les
     // messages et les clés restent sur le téléphone pour ce même compte.
@@ -61,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.warn('[Auth] Token rejected by server, clearing session');
       await SecureStore.deleteItemAsync('auth_token');
       await SecureStore.deleteItemAsync('user_data');
+      clearBadge();
       setUser(null);
     });
 
@@ -104,45 +115,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!uploaded) await SecureStore.setItemAsync('opks_uploaded', 'true');
   }
 
-  async function checkAndRotateKeys(ikPub: string) {
-    try {
-      const status = await api.keys.getStatus();
-
-      // Replenish OPKs if running low
-      if (status.opkCount < 5) {
-        const newOpks = await generateOneTimePreKeys(10);
-        const spk = await getOrCreateSignedPreKey();
-        await api.keys.uploadBundle({
-          ikPub,
-          ikSigningPub: spk.ikSigningPub,
-          spkPub: spk.spkPub,
-          spkSig: spk.spkSig,
-          spkId: spk.spkId,
-          oneTimePreKeys: newOpks,
-        });
-      }
-
-      // Rotate SPK if older than SPK_MAX_AGE_DAYS
-      if (status.spkCreatedAt) {
-        const ageDays = (Date.now() - new Date(status.spkCreatedAt).getTime()) / (1000 * 60 * 60 * 24);
-        if (ageDays >= SPK_MAX_AGE_DAYS) {
-          const newSpk = await rotateSignedPreKey();
-          await api.keys.uploadBundle({
-            ikPub,
-            ikSigningPub: newSpk.ikSigningPub,
-            spkPub: newSpk.spkPub,
-            spkSig: newSpk.spkSig,
-            spkId: newSpk.spkId,
-            oneTimePreKeys: [],
-          });
-        }
-      }
-    } catch (err: any) {
-      console.warn('[Keys] Key rotation check failed:', err.message);
-    }
-  }
-
-  async function registerPushToken() {
+  /** `ask` : demander l'autorisation si elle ne l'a jamais été (à la connexion). */
+  async function registerPushToken({ ask }: { ask: boolean }) {
     try {
       // Remote push was removed from Expo Go in SDK 53+ — a development build
       // (eas build --profile development) is required to test notifications.
@@ -153,7 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const { status: existing } = await Notifications.getPermissionsAsync();
       let finalStatus = existing;
-      if (existing !== 'granted') {
+      if (existing !== 'granted' && ask) {
         const { status } = await Notifications.requestPermissionsAsync();
         finalStatus = status;
       }
@@ -194,6 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await SecureStore.setItemAsync('state_owner_phone', me);
     await SecureStore.setItemAsync('auth_token', result.token);
     await SecureStore.setItemAsync('user_data', JSON.stringify(result.user));
+    upkeepDone();
     setUser(result.user);
 
     connectSocket().catch((err) => {
@@ -202,10 +177,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Upload key bundle then check rotation + push in background
     uploadKeyBundle(publicKey)
-      .then(() => checkAndRotateKeys(publicKey))
+      .then(() => renewKeys(result.user.id))
       .catch((err) => console.warn('[Auth] Key bundle upload failed:', err.message));
 
-    registerPushToken();
+    registerPushToken({ ask: true });
   };
 
   const logout = async () => {
@@ -217,6 +192,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     await SecureStore.deleteItemAsync('auth_token');
     await SecureStore.deleteItemAsync('user_data');
+    clearBadge();
     setUser(null);
   };
 

@@ -47,6 +47,10 @@ async function start(m: Loaded): Promise<{ pending: Promise<any>; s: IoMock.Fake
   return { pending, s: m.io.__lastSocket() };
 }
 
+/** Jeton présenté au serveur à une (re)connexion. */
+const sentToken = (opts: any) =>
+  new Promise(resolve => opts.auth((data: { token: string }) => resolve(data.token)));
+
 /** Session authentifiée, socket connecté. */
 async function connected(): Promise<Loaded> {
   const m = load();
@@ -77,7 +81,10 @@ describe('établissement de la connexion', () => {
   it('transmet le jeton et demande une reconnexion illimitée', async () => {
     const m = await connected();
     const opts = m.io.__lastSocket().opts;
-    expect(opts.auth).toEqual({ token: 'jeton-de-test' });
+    expect(await sentToken(opts)).toBe('jeton-de-test');
+    // Renouvelé en cours de route : la prochaine connexion envoie le nouveau
+    await m.store.setItemAsync('auth_token', 'jeton-neuf');
+    expect(await sentToken(opts)).toBe('jeton-neuf');
     expect(opts.reconnection).toBe(true);
     expect(opts.reconnectionAttempts).toBe(Infinity);
   });
@@ -292,5 +299,39 @@ describe('jeton refusé et coupures', () => {
     await flush();
     expect(urls).toHaveLength(1);
     expect(urls[0]).toMatch(/\/health$/);
+  });
+});
+
+describe('app en arrière-plan', () => {
+  // Sinon le serveur nous croit en ligne jusqu'à 45 s, et n'envoie ni
+  // notification ni pastille pour ce qui arrive juste après
+  it('le socket est coupé en quittant l\'app, et rétabli au retour', async () => {
+    const m = await connected();
+    const s = m.io.__lastSocket();
+
+    m.rn.__setAppState('inactive');              // centre de notifications, sélecteur d'apps
+    expect(s.disconnectCalls).toBe(0);
+    m.rn.__setAppState('background');
+    expect(s.disconnectCalls).toBe(1);
+    expect(m.socket.getSocket()).toBe(s);        // écouteurs gardés
+
+    m.rn.__setAppState('active');
+    expect(s.connectCalls).toBe(1);
+  });
+
+  it('le couper soi-même ne fait pas croire à une panne de réseau', async () => {
+    const realFetch = global.fetch;
+    let pings = 0;
+    global.fetch = (async () => { pings++; throw new Error('gelé'); }) as any;
+    const m = await connected();
+    const s = m.io.__lastSocket();
+
+    s.__fire('disconnect', 'io client disconnect');
+    await flush();
+    expect(pings).toBe(0);
+    s.__fire('disconnect', 'transport close');
+    await flush();
+    expect(pings).toBe(1);
+    global.fetch = realFetch;
   });
 });

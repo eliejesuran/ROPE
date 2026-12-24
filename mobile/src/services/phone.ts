@@ -12,6 +12,16 @@ const SHORT_CODES = new Set([
   '66', '81', '82', '84', '86', '90', '91', '92', '93', '94', '95', '98',
 ]);
 
+// Indicatif selon la région du téléphone (Europe, Amérique du Nord). Absents, car
+// leur préfixe national n'est pas un simple 0 : Hongrie (06), Lituanie (8).
+const REGIONS: Record<string, string> = {
+  BE: '32', FR: '33', LU: '352', NL: '31', DE: '49', AT: '43', CH: '41', LI: '423', MC: '377',
+  ES: '34', PT: '351', IT: '39', GR: '30', CY: '357', MT: '356', GB: '44', IE: '353',
+  DK: '45', SE: '46', NO: '47', FI: '358', IS: '354', EE: '372', LV: '371',
+  PL: '48', CZ: '420', SK: '421', SI: '386', HR: '385', RO: '40', BG: '359',
+  US: '1', CA: '1',
+};
+
 const E164 = /^\+[1-9]\d{6,14}$/;
 
 /** « +32471234567 » → « 32 » */
@@ -24,8 +34,22 @@ export function callingCode(e164: string): string | null {
   return digits.slice(0, 3);
 }
 
+/** « fr_BE », « fr-BE », « zh-Hans_CN@calendar=… » → région, ou null */
+export function regionOf(locale: string): string | null {
+  return /[_-]([A-Z]{2})(?![A-Za-z])/.exec(locale)?.[1] ?? null;
+}
+
 /** Numéro E.164, ou null s'il n'est pas exploitable (numéro court, texte…). */
 export function toE164(raw: string, ownPhone: string | null): string | null {
+  return complete(raw, ownPhone ? callingCode(ownPhone) : null);
+}
+
+/** À la connexion : le numéro de l'utilisateur n'est pas encore connu, sa région si. */
+export function toE164In(raw: string, region: string | null): string | null {
+  return complete(raw, (region && REGIONS[region]) || null);
+}
+
+function complete(raw: string, code: string | null): string | null {
   const main = raw.split(/[a-z#*,;]/i)[0];      // « 02 123 45 67 ext. 12 »
   // « +44 (0)20… » : ce zéro ne se compose pas depuis l'étranger
   const international = /^\s*(\+|00)/.test(main);
@@ -33,7 +57,6 @@ export function toE164(raw: string, ownPhone: string | null): string | null {
   if (n.startsWith('00')) n = `+${n.slice(2)}`;
 
   if (!n.startsWith('+')) {
-    const code = ownPhone ? callingCode(ownPhone) : null;
     if (!code) return null;
     // Numéro national : au moins 8 chiffres, sinon c'est un numéro court (112, 1722…)
     if (n.length < 8) return null;

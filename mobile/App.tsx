@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { BackHandler, StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import * as Notifications from 'expo-notifications';
 import { AuthProvider, useAuth } from './src/services/authContext';
 import { getPrefs, setPrefs } from './src/services/prefs';
 import { useTheme } from './src/services/theme';
-import type { ContactBook } from './src/services/contactBook';
+import { getContactBook, type ContactBook } from './src/services/contactBook';
+import { findConversation } from './src/services/conversationCache';
 import AuthScreen from './src/screens/AuthScreen';
 import ConversationListScreen from './src/screens/ConversationListScreen';
 import ChatScreen from './src/screens/ChatScreen';
@@ -32,6 +34,21 @@ function AppNavigator() {
     if (userId && !hasName) getPrefs().then(p => setAskName(!p.nameAsked));
   }, [userId]);
 
+  // Notification touchée : ouvrir sa conversation, app déjà ouverte ou non.
+  // Session fermée ou autre compte : elle attend, ou ne mène nulle part.
+  const tapped = Notifications.useLastNotificationResponse();
+  useEffect(() => {
+    if (!userId || !tapped) return;
+    Notifications.clearLastNotificationResponse();     // une seule fois
+    const id = tapped.notification.request.content.data?.conversationId;
+    if (typeof id !== 'string') return;
+    Promise.all([findConversation<any>(userId, id), getContactBook()])
+      .then(([conversation, book]) => {
+        if (conversation) setScreen({ name: 'chat', conversation, book });
+      })
+      .catch((err: any) => console.warn('[Push] Conversation non ouverte :', err.message));
+  }, [tapped, userId]);
+
   // Bouton retour d'Android : revenir à la liste, au lieu de quitter l'app
   const atHome = screen.name === 'conversations';
   useEffect(() => {
@@ -48,7 +65,15 @@ function AppNavigator() {
   }
   if (screen.name === 'profile') return <ProfileScreen onBack={goHome} />;
   if (screen.name === 'chat') {
-    return <ChatScreen conversation={screen.conversation} initialBook={screen.book} onBack={goHome} />;
+    // `key` : passer d'une conversation à une autre (notification) repart de zéro
+    return (
+      <ChatScreen
+        key={screen.conversation.conversation_id}
+        conversation={screen.conversation}
+        initialBook={screen.book}
+        onBack={goHome}
+      />
+    );
   }
   return (
     <ConversationListScreen

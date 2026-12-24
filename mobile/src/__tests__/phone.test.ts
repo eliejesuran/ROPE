@@ -1,4 +1,5 @@
-import { callingCode, toE164 } from '../services/phone';
+import { callingCode, regionOf, toE164, toE164In } from '../services/phone';
+import { deviceRegion } from '../services/region';
 
 const BE = '+32471234567';
 
@@ -36,4 +37,26 @@ describe('numéros d\'un carnet d\'adresses', () => {
     expect(toE164('0471 23 45 67', null)).toBeNull();
     expect(toE164('+32 471 23 45 67', null)).toBe(BE);
   });
+});
+
+describe('à la connexion : région du téléphone', () => {
+  it.each([
+    ['fr_BE', 'BE'], ['nl-BE', 'BE'], ['zh-Hans_CN@calendar=gregorian', 'CN'], ['fr_BE_#Latn', 'BE'],
+    ['fr', null], ['zh-Hans', null],
+  ])('%s → %s', (locale, region) => expect(regionOf(locale)).toBe(region));
+
+  it.each([
+    ['0471 23 45 67', 'BE', BE], ['06 12 34 56 78', 'FR', '+33612345678'],
+    ['621 123 456', 'LU', '+352621123456'], ['612 34 56 78', 'ES', '+34612345678'],
+    ['+33 6 12 34 56 78', 'BE', '+33612345678'],     // l'indicatif écrit l'emporte
+    ['0033 6 12 34 56 78', null, '+33612345678'],
+  ])('%s, région %s → %s', (raw, region, expected) => expect(toE164In(raw, region)).toBe(expected));
+
+  it('sans région connue, l\'indicatif est demandé', () => {
+    expect(toE164In('0471 23 45 67', null)).toBeNull();
+    expect(toE164In('06 20 123 4567', 'HU')).toBeNull();
+    expect(toE164In('0471', 'BE')).toBeNull();
+  });
+
+  it('région lue dans les réglages de l\'iPhone', () => expect(deviceRegion()).toBe('BE'));
 });

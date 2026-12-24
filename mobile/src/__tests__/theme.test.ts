@@ -18,6 +18,8 @@ const PAIRS: Array<[keyof Theme, keyof Theme]> = [
   ['textSoft', 'bg'], ['textSoft', 'surface'], ['textSoft', 'bubbleMine'], ['textSoft', 'bubbleTheirs'],
   ['textSoft', 'infoBg'], ['textSoft', 'warnBg'], ['textSoft', 'errorBg'],
   ['textFaint', 'bg'], ['textFaint', 'surface'],
+  // Conversation non lue : fond teinté, compteur dans une pastille grise
+  ['text', 'infoBg'], ['textFaint', 'infoBg'], ['textSoft', 'border'],
   ['accent', 'bg'], ['accent', 'surface'], ['accent', 'avatar'], ['onAccent', 'accentFill'],
   ['danger', 'bg'], ['danger', 'raised'], ['danger', 'bubbleMine'], ['danger', 'bubbleTheirs'],
   ['ephemeral', 'surface'], ['ephemeral', 'bubbleMine'], ['ephemeral', 'bubbleTheirs'], ['ephemeral', 'warnBg'],

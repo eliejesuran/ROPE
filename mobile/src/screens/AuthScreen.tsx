@@ -5,7 +5,10 @@ import {
   ActivityIndicator, Alert, ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
+import { toE164In } from '../services/phone';
+import { deviceRegion } from '../services/region';
 import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 
@@ -23,12 +26,24 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
   const [devCode, setDevCode] = useState<string | null>(null);
   // Acceptation des conditions (Apple 1.2) : obligatoire avant de recevoir le code.
   const [accepted, setAccepted] = useState(false);
+  // « 0470 12 34 56 » suffit : l'indicatif vient de la région du téléphone. Il
+  // est montré avant l'envoi, un numéro mal complété irait à un inconnu.
+  const [region] = useState(deviceRegion);
+  const fullPhone = toE164In(phone, region);
+  const completed = fullPhone !== null && !/^\s*(\+|00)/.test(phone);
 
   const handleRequestOtp = async () => {
     if (!phone.trim() || !accepted) return;
+    if (!fullPhone) {
+      Alert.alert(
+        'Numéro invalide',
+        'Vérifiez le numéro. S\'il n\'est pas de votre pays, commencez par l\'indicatif : +32 471 23 45 67.',
+      );
+      return;
+    }
     setLoading(true);
     try {
-      const result = await requestOtp(phone.trim());
+      const result = await requestOtp(fullPhone);
       if (result.devCode) {
         setDevCode(result.devCode);
         Alert.alert(
@@ -45,13 +60,13 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
   };
 
   const handleVerifyOtp = async () => {
-    if (!code.trim()) return;
+    if (!code.trim() || !fullPhone) return;
     setLoading(true);
     try {
-      await verifyOtp(phone.trim(), code.trim());
+      await verifyOtp(fullPhone, code.trim());
       onSuccess();
     } catch (err: any) {
-      Alert.alert('Code invalide', err.message);
+      Alert.alert(isTransient(err) ? 'Connexion impossible' : 'Code invalide', err.message);
     } finally {
       setLoading(false);
     }
@@ -73,7 +88,7 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
           <>
             <Text style={styles.label}>Votre numéro de téléphone</Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, completed && styles.inputCompleted]}
               placeholder="+32 471 23 45 67"
               placeholderTextColor={theme.textFaint}
               keyboardType="phone-pad"
@@ -84,6 +99,7 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
               onChangeText={setPhone}
               autoFocus
             />
+            {completed && <Text style={styles.fullPhone}>Numéro complet : {fullPhone}</Text>}
             <TouchableOpacity
               style={styles.termsRow}
               onPress={() => setAccepted(a => !a)}
@@ -128,6 +144,7 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
         ) : (
           <>
             <Text style={styles.label}>Code de vérification</Text>
+            <Text style={styles.forPhone}>Pour le numéro {fullPhone}</Text>
             {devCode && (
               <Text style={styles.devBanner}>
                 🛠 DEV — Code : {devCode}
@@ -194,6 +211,9 @@ const useStyles = makeStyles(t => ({
     borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12,
     fontSize: 18, ...INPUT_RESET, color: t.text, marginBottom: 16,
   },
+  inputCompleted: { marginBottom: 8 },
+  fullPhone: { color: t.textSoft, fontSize: 15, marginBottom: 16 },
+  forPhone: { color: t.textSoft, fontSize: 15, marginBottom: 12 },
   otpInput: { fontSize: 28, textAlign: 'center', letterSpacing: 8 },
   button: {
     minHeight: TOUCH_PRIMARY, backgroundColor: t.accentFill,
