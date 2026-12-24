@@ -94,7 +94,7 @@ describe('aesGcmEncryptString / aesGcmDecryptString', () => {
   });
 });
 
-describe('interopérabilité Web Crypto (format annoncé dans CLAUDE.md)', () => {
+describe('interopérabilité Web Crypto (format annoncé dans docs/SECURITE.md)', () => {
   const subtle = webcrypto.subtle;
   const bytes = (b64: string) => Buffer.from(b64, 'base64');   // Buffer : typage BufferSource strict
 

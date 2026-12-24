@@ -12,7 +12,7 @@ const { smsSenderFor } = require('../config/env');
  * Les données sont traitées dans ses centres de données de l'UE par défaut
  * (DPA, art. 6.2), mais son support peut y accéder depuis hors UE. Pour garder
  * les données dans l'UE autant que possible : région UE verrouillée, demandée
- * par écrit (CLAUDE.md, checklist sécurité, ligne DPA).
+ * par écrit (docs/DEPLOIEMENT.md, checklist sécurité, ligne DPA).
  *
  * Production : OTP_BYPASS_ENABLED=false (le démarrage est refusé sinon,
  * voir config/env.js). Les comptes de revue des stores ne passent pas par

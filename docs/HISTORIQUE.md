@@ -1,0 +1,119 @@
+# Historique : fonctionnalités livrées et bugs corrigés
+
+Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui est fini, avec la cause des bugs : à relire avant de toucher au même code.
+
+## Sprint 1 — Terminé ✅
+
+| Fonctionnalité | Status | Fichiers clés |
+|---|---|---|
+| Auth OTP (bypass dev : `123456`) | ✅ | `backend/src/controllers/authController.js` |
+| Chiffrement AES-256-GCM E2E | ✅ | `mobile/src/services/crypto.ts` (node-forge) |
+| Serveur aveugle (jamais de plaintext) | ✅ | `backend/src/controllers/messagesController.js` |
+| Messagerie temps réel WebSocket | ✅ | `backend/src/services/websocket.js` |
+| Messages alignés gauche/droite | ✅ | `mobile/src/screens/ChatScreen.tsx` |
+| Suppression de compte RGPD | ✅ | `backend/src/routes/account.js` |
+| Backend Node.js + PostgreSQL + Redis | ✅ | `backend/src/` + `docker-compose.yml` |
+| App React Native / Expo 54 | ✅ | `mobile/` |
+| Batterie de tests automatisés | ✅ | `backend/src/__tests__/`, `mobile/src/__tests__/` |
+| Token invalide → auto-logout | ✅ | `mobile/src/services/authContext.tsx` |
+
+## Sprint 2 — Terminé ✅
+
+| Fonctionnalité | Status | Fichiers clés |
+|---|---|---|
+| Fix Android `Alert.prompt` → Modal | ✅ | `mobile/src/screens/ChatScreen.tsx` |
+| Index `phone_hash` + fix O(n) scan | ✅ | `backend/src/routes/contacts.js` |
+| OTP réel via Infobip | ✅ | `backend/src/services/sms.js` |
+| Redis rate-limit OTP (5 req/10 min) | ✅ | `backend/src/controllers/authController.js` |
+| X3DH Curve25519 — échange de clés auto | ✅ | `mobile/src/services/crypto.ts` |
+| Table `device_keys` + `one_time_prekeys` + `x3dh_sessions` | ✅ | `backend/src/models/db.js` |
+| API keys (`/api/keys/bundle`, `/api/keys/x3dh-init`) | ✅ | `backend/src/routes/keys.js` |
+| Upload key bundle après login | ✅ | `mobile/src/services/authContext.tsx` |
+| Session X3DH auto à l'ouverture d'une conv | ✅ | `mobile/src/screens/ChatScreen.tsx` |
+| Double Ratchet (forward secrecy par message) | ✅ | `mobile/src/services/crypto.ts` |
+
+## Sprint 3 — Terminé ✅
+
+| Fonctionnalité | Status | Fichiers clés |
+|---|---|---|
+| Notifications push (APNs iOS / FCM Android via Expo) | ✅ | `backend/src/services/push.js`, `routes/push.js`, `mobile/src/services/authContext.tsx` |
+| Table `device_tokens` + `/api/push/register` | ✅ | `backend/src/models/db.js`, `backend/src/routes/push.js` |
+| Online tracking WebSocket → push si hors-ligne | ✅ | `backend/src/services/websocket.js`, `controllers/messagesController.js` |
+| Messages éphémères (TTL: 1h / 24h / 7j, bouton 🔥 dans l'UI) | ✅ | `backend/src/controllers/messagesController.js`, `mobile/src/screens/ChatScreen.tsx` |
+| Cron purge messages expirés (chaque minute) | ✅ | `backend/src/services/cron.js` |
+| Export données RGPD Art. 20 | ✅ | `backend/src/routes/account.js`, `mobile/src/screens/ConversationListScreen.tsx` |
+| Rotation SPK (> 7j) / replenishment OPKs (< 5) | ✅ | `backend/src/routes/keys.js`, `mobile/src/services/authContext.tsx`, `crypto.ts` |
+
+## Sprint 4 — Mise en ligne (Production EU)
+
+| Fonctionnalité | Status | Fichiers clés |
+|---|---|---|
+| `.env.*` ignorés par Git (secrets de prod) | ✅ | `.gitignore` |
+| Config de prod vérifiée au démarrage (refus si dangereuse) | ✅ | `backend/src/config/env.js`, `index.js` |
+| `trust proxy` derrière Caddy, CORS socket.io restreint | ✅ | `app.js`, `services/websocket.js` |
+| Comptes de revue App Store / Play Store (`REVIEW_ACCOUNTS`) | ✅ | `controllers/authController.js` |
+| OTP tiré par `crypto.randomInt` (au lieu de `Math.random`) | ✅ | `controllers/authController.js` |
+| Image de prod, compose de prod, Caddyfile, modèle `.env.production` | ✅ | `backend/Dockerfile.prod`, `docker-compose.prod.yml`, `Caddyfile` |
+| Initialisation du VPS (pare-feu, SSH, fail2ban, journaux 30 j) | ✅ | `deploy/cloud-init.yml` |
+| Serveur UpCloud créé (Francfort, DE-FRA1, 1 vCPU / 1 Go, Ubuntu 26.04), initialisé par le script | ✅ 21/12 | `deploy/cloud-init.yml` |
+| **En ligne** : API `https://api.ropeapp.eu` et site `https://ropeapp.eu` (pages légales comprises), certificats Let's Encrypt obtenus par Caddy | ✅ 21/12 | `docker-compose.prod.yml`, `Caddyfile` |
+| Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` peuvent se connecter, aucun SMS envoyé (voir DEPLOIEMENT.md, « Test fermé ») | ✅ 21/12 | `.env.production` (serveur) |
+| Dépendances mobiles alignées sur Expo SDK 54 avant le premier build natif (expo-doctor 18/18) | ✅ 21/12 | `mobile/package.json` |
+| Apple Developer Program | ✅ | — |
+| Distribution iOS interne sur 2 iPhone, sans TestFlight (voir DEPLOIEMENT.md, « Étapes mobile »). Test concluant le 23/12 ; trois écarts corrigés (bugs 15 à 17), ⚠ à revérifier avec un nouveau build : serveur à mettre à jour d'abord | ✅ 23/12 | `mobile/eas.json` (profil `preview`) |
+| Infobip : compte d'essai créé (15 SMS, envoyés seulement aux numéros vérifiés). Reste l'offre payante, les pays autorisés et la demande de région UE verrouillée (le DPA, lui, s'applique déjà : rien à signer) | ⏳ | `backend/src/services/sms.js` |
+| Google Play Console | ⏳ compte à créer | — |
+| URL d'API par profil EAS, vérifiée au build et au démarrage | ✅ | `mobile/eas.json`, `mobile/app.config.js`, `mobile/src/services/config.ts` |
+| CI GitHub Actions (backend + mobile, à chaque push) | ✅ | `.github/workflows/ci.yml` |
+| Nom de domaine : **`ropeapp.eu`** (`.eu` réservé aux résidents UE/EEE ; `rope.app` était pris). Remplacé partout le 21/12 | ✅ acheté chez Infomaniak ; DNS A `@`, `www`, `api` → serveur (21/12) | `mobile/eas.json`, `.env.production.example`, `dossier-soumission/` |
+| Sauvegardes chiffrées chaque nuit (age, clé privée hors du serveur, 14 jours) + exercice de restauration. Testées sur Ubuntu 26.04 contre une copie de la pile de prod (empreintes des tables identiques après restauration, échecs sans fichier partiel ni base abîmée) | ✅ installées sur le serveur le 21/12 (timer chaque nuit, première sauvegarde restaurée sur le Mac) | `deploy/backup.sh`, `deploy/restore.sh`, `deploy/verify-backup.sh`, `deploy/rope-backup.{service,timer}` |
+| Lecture des signalements (règle 1.2 d'Apple) : liste, alerte au-delà de 24 h, `traiter <id>` | ✅ 21/12 | `deploy/reports.sh` |
+| Suspension des comptes abusifs : plus de connexion (aucun SMS), jetons refusés, introuvable, plus de messages reçus. Posée et levée par `reports.sh suspendre` et `reports.sh lever` | ✅ 21/12 | `services/suspension.js`, `middleware/auth.js`, `deploy/reports.sh` |
+| Alertes de modération : notification au(x) numéro(s) de `MODERATION_ALERT_PHONES` à chaque signalement, rappel à 9 h (Bruxelles) s'il en reste ; aucune donnée du signalement dans la notification | ✅ 21/12 | `services/moderationAlerts.js`, `services/cron.js` |
+| Signalements traités supprimés après 12 mois (politique de confidentialité) | ✅ 21/12 | `services/cron.js` |
+| Codes SMS expirés effacés (toutes les 10 min) : la politique de confidentialité l'annonce | ✅ 21/12 | `backend/src/services/cron.js` |
+| Chiffrement déclaré à Apple (`ITSAppUsesNonExemptEncryption: true`, déclaration ANSSI pour la France), iPad désactivé (`supportsTablet: false`) | ✅ 21/12 | `mobile/app.json`, `dossier-soumission/04`, section D |
+| Pages légales dans l'app (Apple 5.1.1, Google Play) : liens « Confidentialité » et « Conditions d'utilisation » en pied de la liste des conversations. Acceptation des conditions obligatoire avant l'envoi du code, avec la tolérance zéro écrite à l'écran (Apple 1.2) | ✅ 22/12, ⚠ adresses à vérifier sur le site avant le build | `mobile/src/services/legal.ts`, `AuthScreen.tsx`, `ConversationListScreen.tsx` |
+
+## Sprint 5 — Contacts et confort (24/12)
+
+| Fonctionnalité | Fichiers clés |
+|---|---|
+| Mode jour et nuit, suit le téléphone ; contrastes AA (4,5:1) testés | `mobile/src/services/theme.ts`, `app.json` (`userInterfaceStyle`) |
+| Zones tactiles : 48 pt au moins, 52 pour les boutons principaux (Apple 44 pt, Material 48 dp) | `theme.ts` (`TOUCH`, `TOUCH_PRIMARY`) |
+| Profil léger : nom demandé une fois, modifiable, facultatif | `ProfileScreen.tsx`, `backend/src/routes/account.js` |
+| Renommer un contact, pour soi seulement | `contactBook.ts`, `ChatScreen.tsx` |
+| Synchronisation des contacts, sur demande | `phonebook.ts`, `phone.ts`, `backend/src/routes/contacts.js` (`/match`) |
+| Étoiles de 1 à 5 et tri « Récents / ★ Proches » | `affinity.ts`, `components/Stars.tsx` |
+| Ajout d'un contact au format national (`0470 …`) | `phone.ts` |
+
+## Bugs corrigés — audit crypto (12/06/2026) et suites
+
+**Symptôme** : les messages s'affichent `[Clé incorrecte ou manquante]` ; le timer 🔥 reste correct car `expires_at` est une métadonnée hors chiffrement.
+
+**Cause racine — architecture incompatible avec le Double Ratchet** : l'app re-télécharge l'historique du serveur et le re-déchiffre à **chaque** ouverture de conversation (`loadMessages`). Or les clés DR sont à usage unique (forward secrecy) : un message ne peut être déchiffré qu'**une seule fois**, puis sa clé est effacée et la chaîne avance. Tout re-déchiffrement échoue par design — y compris pour ses propres messages, qu'on n'a jamais pu déchiffrer (clé de la chaîne d'envoi, pas de réception). Le modèle correct (Signal) : déchiffrer une fois à la réception, stocker le plaintext en local, ne jamais re-déchiffrer.
+
+| # | Gravité | Statut | Fichier | Bug | Fix |
+|---|---|---|---|---|---|
+| 1 | 🔴 Critique | ✅ Corrigé 12/06 | `ChatScreen.tsx` `loadMessages` | Re-déchiffrement de l'historique à chaque ouverture — impossible avec DR (clés à usage unique) → toute la conv affiche l'erreur dès la réouverture | **`messageStore.ts`** : plaintext persisté localement après le 1er (et seul possible) déchiffrement — fichier JSON par conv chiffré AES-256-GCM (clé en SecureStore), TTL éphémères honoré localement |
+| 2 | 🔴 Critique | ✅ Corrigé 12/06 | `ChatScreen.tsx` `decrypt` | Ses **propres** messages étaient passés à `drDecrypt` (aucun test sur `sender_id`) → `header.dh` = sa propre clé ratchet → échec garanti | Cache-first ; plaintext stocké au moment de l'envoi ; jamais de `drDecrypt` sur ses propres messages |
+| 3 | 🔴 Critique | ⚠️ Procédure | État SecureStore des 2 appareils | Ratchets des téléphones **déjà désynchronisés** par l'ancien `Promise.all` + l'ancien logout/delete ne purgeait **aucun** état crypto local (SecureStore survit) | La suppression de compte purge désormais tout (`wipeAllCryptoState` + `wipeMessageStore`). Pour des comptes supprimés avec l'ancien code : re-créer les comptes suffit (nouvelle conv = X3DH neuf, l'état périmé est orphelin) |
+| 4 | 🟠 Élevé | ✅ Corrigé 12/06 | `ChatScreen.tsx`, `crypto.ts` | Race : message socket pendant la boucle `loadMessages` → deux `drDecrypt` concurrents (pas de mutex) + doublon dans la liste | Mutex par conversation (`withDRLock`) autour de `drEncrypt`/`drDecrypt` + dédup par `id` + merge au lieu d'écrasement dans `loadMessages` |
+| 5 | 🟠 Élevé | ✅ Supprimé 12/06 | `ChatScreen.tsx` (migration) | La branche `initiator` de la migration Sprint-2 était inatteignable (404 serveur à l'initiateur) → les deux appareils migraient en `responder` → conv bloquée | Code de migration **supprimé** (plus aucune conv Sprint-2 n'existe) : `conv_key` sans état DR → ré-établissement X3DH complet |
+| 6 | 🟠 Élevé | ✅ Corrigé 12/06 | `crypto.ts`, `keys.js`, `db.js` | La rotation écrasait `spk_priv` → un X3DH init posté contre l'**ancien** SPK devenait irrésoluble (`x3dhResponder` lisait le SPK courant) → SK divergents | SPK versionnés `spk_priv_<id>`/`spk_pub_<id>` conservés sur 3 rotations (~3 sem.) ; `spk_id` stocké dans `x3dh_sessions` et rejoué côté responder ; throw explicite si le SPK n'existe plus |
+| 7 | 🟠 Élevé | ✅ Corrigé 12/06 | `keys.js` `PUT /bundle` | `spk_created_at` jamais rafraîchi à la rotation (le `DEFAULT NOW()` ne joue qu'à l'INSERT) → passé 7 jours, **rotation à chaque login** (aggrave le bug 6) | `spk_created_at = NOW()` dans le `ON CONFLICT DO UPDATE` quand `spk_id` change |
+| 8 | 🟡 Moyen | ✅ Corrigé 12/06 | `keys.js`, `crypto.ts`, `ChatScreen.tsx` | `x3dh_sessions` jamais supprimée ni invalidée — après réinstallation, le réinstallé consommait un init périmé, et l'**autre** participant gardait son vieux ratchet à jamais | IK changé dans `PUT /bundle` → purge OPKs + inits ; `DELETE /x3dh-init/:convId` + retry client ; **protocole de reset de session** (voir ci-dessous) |
+| 9 | 🟡 Moyen | ✅ Corrigé 12/06 | `crypto.ts` `x3dhResponder` | OPK privée manquante ignorée **en silence** → SK différent de celui de l'initiateur, sans erreur visible | `throw` explicite → l'UI affiche « Chiffrement non établi » au lieu de messages cassés |
+| 10 | 🟡 Moyen | ✅ Corrigé 12/06 | `crypto.ts`, `secureFiles.ts` | L'état DR (jusqu'à 50 `MK_skipped`) peut dépasser la limite **2048 octets** de SecureStore → écriture en échec selon la plateforme | `dr_<convId>` déplacé vers un fichier chiffré AES-256-GCM (clé en SecureStore), migration transparente depuis SecureStore |
+| 11 | ⚪ Mineur | ✅ Corrigé 12/06 | `ChatScreen.tsx` `formatExpiry` | Le compte à rebours 🔥 était figé (calculé au render, aucun tick) | Tick 30 s (`extraData` FlatList) |
+| 12 | 🟠 Élevé | ✅ Corrigé 12/06 | `authContext.tsx` | Connexion d'un **autre compte** sur le même téléphone : l'état crypto du compte précédent (IK, ratchets, plaintexts) était réutilisé tel quel → sessions désynchronisées + fuite d'historique entre comptes | Marqueur `state_owner_phone` ; si le numéro change → `wipeAllCryptoState()` + `wipeMessageStore()` avant de générer les clés |
+| 13 | 🟠 Élevé | ✅ Corrigé 12/06 | `ChatScreen.tsx`, `socket.ts` | iOS coupe le socket en arrière-plan ; les messages envoyés pendant ce temps n'étaient **jamais** affichés tant que la conv restait ouverte (« messages perdus ») — et le push ne réveille pas Expo Go | Catch-up : refetch sur reconnexion socket (`onReconnect`) + retour au premier plan (`AppState`) + **poll 8 s** tant que la conv est ouverte — peu coûteux car le store local rend l'opération idempotente (cache hits, re-render sauté si rien de neuf) |
+| 14 | 🟡 Moyen | ✅ Corrigé 12/06 | `ChatScreen.tsx` | Seuls les 50 derniers messages étaient chargés (`LIMIT 50`), aucune pagination dans l'UI → au-delà, les anciens messages semblaient « perdus » | Pagination `before=` via `onStartReached` (scroll vers le haut) + `maintainVisibleContentPosition` |
+| 15 | 🟠 Élevé | ✅ Corrigé 23/12 | `catchUp.ts`, `ChatScreen.tsx`, `ConversationListScreen.tsx`, `socket.ts` | Test sur iPhone : après le mode avion, messages manqués. Le retour au premier plan lançait une requête avant que le réseau ne marche ; la reconnexion du socket se greffait sur elle au lieu d'en lancer une autre ; l'échec n'était pas retenté (le poll ne tourne que socket coupé). La liste, elle, n'avait aucun rattrapage | `createCatchUp` : un signal pendant une passe en relance une, un échec passager est retenté (1, 2, 4, 8 s). Lectures coupées à 15 s. Plus de 50 messages manqués : pages remontées jusqu'à l'historique connu. Session non établie hors ligne : refaite au retour du réseau. `pingTimeout` 60 → 20 s : un téléphone coupé passe plus vite « hors ligne », donc reçoit ses push |
+| 16 | 🟠 Élevé | ✅ Corrigé 23/12 | `contacts.js`, `messageStore.ts`, `ChatScreen.tsx` | La suppression d'un compte faisait disparaître la conversation chez le contact, contrairement à ce qu'annonce le site ; les textes restaient sur son téléphone, invisibles et impossibles à effacer | Store local autonome (expéditeur + date) ; conversation « Compte supprimé » en lecture seule, que le contact peut supprimer. Envoi vers un compte supprimé refusé (403), rien n'est stocké |
+| 17 | 🟡 Moyen | ✅ Corrigé 23/12 | `dataExport.ts` | L'export RGPD n'était qu'une alerte, alors que le site et la politique de confidentialité promettent un fichier lisible par machine | Fichier JSON + feuille de partage (`expo-sharing`), effacé du cache après partage sur iOS |
+| 18 | 🟠 Élevé | ✅ Corrigé 24/12 | `composer.ts`, `ChatScreen.tsx` | Message envoyé, mais texte resté dans le champ. Reproduit au simulateur : iOS applique sa correction automatique **après** l'envoi et renvoie le texte corrigé dans le champ déjà vidé. Même symptôme possible quand la réponse du serveur se perd : le message est enregistré, l'app croit à un échec | `createEchoGuard` ignore ce retour (700 ms, texte proche de celui envoyé). Réponse perdue : l'app relit la conversation et ne remet le texte que si le message n'y est pas |
+| 19 | 🟡 Moyen | ✅ Corrigé 24/12 | `ChatScreen.tsx` | Un message éphémère expiré restait à l'écran jusqu'à la réouverture | Retiré à l'échéance (contrôle toutes les 30 s) |
+| 20 | 🟡 Moyen | ✅ Corrigé 24/12 | `ChatScreen.tsx` | Clavier ouvert : les derniers messages passaient dessous | Défilement par la vue native une fois le clavier affiché |
+| 21 | 🟡 Moyen | ✅ Corrigé 24/12 | `ChatScreen.tsx`, `ProfileScreen.tsx`, `App.tsx` | Android : menus coupés à 3 choix (limite d'`Alert`), bouton retour qui quittait l'app | Feuille maison (`components/Sheet.tsx`), retour géré. ⚠ pas encore essayé sur un appareil Android |
+| 22 | ⚪ Mineur | ✅ Corrigé 24/12 | `account.js`, `dates.ts`, `AuthScreen.tsx` | Nom impossible à effacer, et erreur non gérée ; heure sans date pour un ancien message ; titre sous l'encoche à la connexion | Corrigés |

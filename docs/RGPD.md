@@ -1,12 +1,12 @@
-# Registre des traitements — EuroMsg
+# Registre des traitements — ROPE
 ## Article 30 RGPD
 
-Dernière mise à jour : 2025
+Dernière mise à jour : 24 décembre 2026. Texte de référence, plus complet : la politique de confidentialité (https://ropeapp.eu/confidentialite.html).
 
 ---
 
 ### Responsable du traitement
-À définir lors de la création de la société / association.
+Particulier résidant en Belgique, sans activité commerciale. Contact : privacy@ropeapp.eu
 
 ---
 
@@ -14,16 +14,18 @@ Dernière mise à jour : 2025
 
 | # | Finalité | Base légale | Données | Durée |
 |---|---|---|---|---|
-| 1 | Authentification | Consentement (Art. 6.1.a) | Hash du numéro de téléphone | Durée du compte |
-| 2 | Messagerie | Exécution du contrat (Art. 6.1.b) | Ciphertext des messages (contenu illisible) | 90 jours après suppression |
-| 3 | Sécurité | Intérêt légitime (Art. 6.1.f) | Logs d'accès (UUID uniquement, pas de PII) | 30 jours |
+| 1 | Authentification | Exécution du contrat (Art. 6.1.b) | Empreinte du numéro de téléphone, 4 derniers chiffres | Durée du compte |
+| 2 | Messagerie | Exécution du contrat (Art. 6.1.b) | Messages chiffrés (contenu illisible), horodatages | Jusqu'à la suppression du message ou du compte, ou l'expiration (éphémères) |
+| 3 | Sécurité | Intérêt légitime (Art. 6.1.f) | Journaux techniques (UUID uniquement) | 30 jours |
+| 4 | Recherche des contacts déjà sur ROPE (facultative) | Consentement (Art. 6.1.a) ; intérêt légitime pour les tiers du carnet (Art. 6.1.f) | Numéros du carnet d'adresses, sans les noms | Aucune : comparés puis oubliés |
+| 5 | Signalements et blocages | Intérêt légitime (Art. 6.1.f) | Comptes concernés, motif | 12 mois après traitement ; blocage : tant qu'il existe |
 
 ---
 
 ### Données collectées
 
 **Ce que nous collectons :**
-- Hash bcrypt du numéro de téléphone (irréversible)
+- Empreinte du numéro de téléphone (HMAC-SHA256 avec un secret du serveur)
 - 4 derniers chiffres du numéro (affichage uniquement)
 - Nom d'affichage (optionnel, choisi par l'utilisateur)
 - Clé publique de l'appareil
@@ -33,7 +35,8 @@ Dernière mise à jour : 2025
 **Ce que nous ne collectons PAS :**
 - Numéro de téléphone en clair
 - Contenu des messages (chiffré côté client)
-- Carnet d'adresses / contacts
+- Carnet d'adresses (la synchronisation facultative ne laisse rien sur le serveur)
+- Surnoms donnés aux contacts et étoiles : ils restent sur le téléphone
 - Localisation
 - Métadonnées de navigation
 - Données publicitaires
@@ -44,11 +47,11 @@ Dernière mise à jour : 2025
 
 | Droit | Comment l'exercer | Délai de réponse |
 |---|---|---|
-| Accès (Art. 15) | Paramètres → Mes données | Immédiat (export JSON) |
-| Rectification (Art. 16) | Paramètres → Profil | Immédiat |
-| Effacement (Art. 17) | Paramètres → Supprimer mon compte | Immédiat + purge 90j |
-| Portabilité (Art. 20) | Paramètres → Exporter mes données | Sprint 3 |
-| Opposition (Art. 21) | contact@euromsg.eu | 30 jours |
+| Accès (Art. 15) | Menu ⋯ → Exporter mes données (RGPD) | Immédiat (fichier JSON) |
+| Rectification (Art. 16) | Menu ⋯ → Votre nom | Immédiat |
+| Effacement (Art. 17) | Menu ⋯ → Supprimer mon compte | Immédiat ; 14 jours dans les sauvegardes chiffrées |
+| Portabilité (Art. 20) | Même export | Immédiat |
+| Opposition (Art. 21) | privacy@ropeapp.eu | 30 jours |
 
 ---
 
@@ -57,7 +60,7 @@ Dernière mise à jour : 2025
 | Sous-traitant | Pays | Rôle | Garanties |
 |---|---|---|---|
 | UpCloud Oy (Finlande) | 🇩🇪 UE (serveur à Francfort, Allemagne) | Hébergement serveur et base de données | DPA intégré aux CGU d'UpCloud, ISO 27001, sous-traitants = filiales à 100 % |
-| Infobip Ltd (Royaume-Uni, pays adéquat) | 🇪🇺 UE par défaut (centres de données de l'UE) ; son assistance peut y accéder depuis d'autres pays | Envoi SMS OTP (Sprint 2) | DPA intégré aux conditions d'Infobip ; région UE verrouillée demandée par écrit |
+| Infobip Ltd (Royaume-Uni, pays adéquat) | 🇪🇺 UE par défaut (centres de données de l'UE) ; son assistance peut y accéder depuis d'autres pays | Envoi des SMS de code | DPA intégré aux conditions d'Infobip ; région UE verrouillée demandée par écrit |
 | Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, aucun contenu) | Certification Data Privacy Framework UE–États-Unis |
 
 Messages, clés et numéros (hachés) restent dans l'UE ; les services utilisés sont choisis dans l'UE autant que possible. Transferts hors UE possibles : ceux du tableau (accès de l'assistance d'Infobip, notifications push via Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
@@ -70,4 +73,4 @@ Messages, clés et numéros (hachés) restent dans l'UE ; les services utilisés
 - Chiffrement des messages : AES-256-GCM AEAD (bout en bout, clé côté client, authentification intégrée)
 - Stockage des mots de passe / codes : bcrypt (facteur 10)
 - Journaux : pseudonymisés (UUID uniquement)
-- Accès serveur : restreint, authentification à deux facteurs
+- Accès serveur : clé SSH uniquement, connexion root interdite, fail2ban

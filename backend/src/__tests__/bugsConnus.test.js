@@ -221,7 +221,7 @@ describe('🟡 rétention des codes OTP', () => {
    * Rien ne purge `otp_codes` : la table grossit indéfiniment avec des hashs
    * de numéros et des empreintes bcrypt. Un cron existe déjà pour les messages
    * expirés (services/cron.js) — il devrait couvrir les OTP consommés ou
-   * périmés (politique de rétention annoncée dans CLAUDE.md : 30 jours max).
+   * périmés (politique de rétention annoncée dans docs/DEPLOIEMENT.md : 30 jours max).
    */
   test.failing('aucun code expiré depuis plus d\'une heure ne subsiste', async () => {
     await pool.query(
