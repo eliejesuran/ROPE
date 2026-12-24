@@ -97,6 +97,12 @@ export const api = {
 
     conversations: () =>
       request<{ conversations: any[] }>('/api/contacts/conversations'),
+
+    /** Lesquels de ces numéros (E.164, 250 au plus) ont ROPE. Rien n'est conservé. */
+    match: (phones: string[]) =>
+      request<{
+        matches: Array<{ phone: string; id: string; displayName: string | null; phoneLast4: string }>;
+      }>('/api/contacts/match', { method: 'POST', body: JSON.stringify({ phones }) }),
   },
 
   messages: {
@@ -120,8 +126,9 @@ export const api = {
       conversations: Array<{ id: string; contactLast4: string; contactDisplayName: string | null; startedAt: string; messageCount: number }>;
       note: string;
     }>('/api/account/export'),
-    updateDisplayName: (displayName: string) =>
-      request('/api/account/display-name', {
+    /** null = plus de nom : les contacts voient la fin du numéro. */
+    updateDisplayName: (displayName: string | null) =>
+      request<{ displayName: string | null }>('/api/account/display-name', {
         method: 'PATCH',
         body: JSON.stringify({ displayName }),
       }),

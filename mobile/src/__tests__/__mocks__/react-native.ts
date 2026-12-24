@@ -1,8 +1,10 @@
 /**
  * Mock minimal de react-native : AppState (socket.ts, pour relancer la connexion
- * au retour au premier plan) et Platform (dataExport.ts).
+ * au retour au premier plan), Platform (dataExport.ts) et de quoi charger theme.ts.
  */
 export const Platform = { OS: 'ios' };
+export const StyleSheet = { create: <T>(styles: T): T => styles };
+export const useColorScheme = () => 'dark';
 
 type Listener = (state: string) => void;
 

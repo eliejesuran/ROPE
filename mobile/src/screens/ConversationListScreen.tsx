@@ -1,17 +1,25 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity,
-  StyleSheet, RefreshControl, TextInput, Alert, AppState,
+  RefreshControl, TextInput, Alert, AppState, ActivityIndicator,
 } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
-import { wipeAllCryptoState } from '../services/crypto';
-import { wipeMessageStore, getHistory } from '../services/messageStore';
+import { getHistory } from '../services/messageStore';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect } from '../services/socket';
 import { createCatchUp, type CatchUp } from '../services/catchUp';
-import { shareExport } from '../services/dataExport';
+import { affinityScore, starsFor } from '../services/affinity';
 import { contactLabel } from '../services/contact';
+import { getContactBook, type ContactBook, type PhonebookMatch } from '../services/contactBook';
+import { refreshSync } from '../services/phonebook';
+import { getPrefs, setPrefs, type Prefs } from '../services/prefs';
+import { shortDate } from '../services/dates';
+import { toE164 } from '../services/phone';
 import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
+import { Stars } from '../components/Stars';
 
 interface Conversation {
   conversation_id: string;
@@ -32,17 +40,29 @@ async function withoutEmptyDeleted(list: Conversation[]): Promise<Conversation[]
   return list.filter((_, i) => kept[i]);
 }
 
+const SORTS: Array<{ value: Prefs['sort']; label: string }> = [
+  { value: 'recent', label: 'Récents' },
+  { value: 'closest', label: '★ Proches' },
+];
+
 interface Props {
-  onOpenConversation: (conv: Conversation) => void;
+  onOpenConversation: (conv: Conversation, book: ContactBook | null) => void;
+  onOpenProfile: () => void;
 }
 
-export default function ConversationListScreen({ onOpenConversation }: Props) {
-  const { user, logout } = useAuth();
+export default function ConversationListScreen({ onOpenConversation, onOpenProfile }: Props) {
+  const { user } = useAuth();
+  const styles = useStyles();
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [searchPhone, setSearchPhone] = useState('');
   const [searching, setSearching] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [book, setBook] = useState<ContactBook | null>(null);
+  const [scores, setScores] = useState<Record<string, number>>({});   // conversation_id → score
+  const [sort, setSort] = useState<Prefs['sort']>('recent');
   const catchUpRef = useRef<CatchUp | null>(null);
 
   const loadConversations = useCallback(async () => {
@@ -76,121 +96,144 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
     };
   }, [loadConversations]);
 
+  // Noms et tri, puis carnet d'adresses si l'utilisateur l'a activé
+  useEffect(() => {
+    let mounted = true;
+    getPrefs().then(p => { if (mounted) setSort(p.sort); });
+    getContactBook()
+      .then(b => { if (mounted) setBook(b); })
+      .then(refreshSync)
+      .then(b => { if (mounted) setBook(b); })
+      .catch((err: any) => console.warn('[Contacts] Synchronisation reportée :', err.message));
+    return () => { mounted = false; };
+  }, []);
+
+  // Étoiles : après l'affichage de la liste, une conversation à la fois (chaque
+  // historique est déchiffré au premier passage, puis gardé en mémoire)
+  useEffect(() => {
+    let current = true;
+    (async () => {
+      const next: Record<string, number> = {};
+      for (const c of conversations) {
+        const history = await getHistory(c.conversation_id).catch(() => []);
+        if (!current) return;
+        next[c.conversation_id] = affinityScore(history, user!.id);
+      }
+      setScores(next);
+    })();
+    return () => { current = false; };
+  }, [conversations, user]);
+
+  const stars = useMemo(() => starsFor(scores), [scores]);
+  const sorted = useMemo(() => {
+    if (sort === 'recent') return conversations;   // déjà trié par le serveur
+    return [...conversations].sort((a, b) =>
+      (scores[b.conversation_id] ?? 0) - (scores[a.conversation_id] ?? 0));
+  }, [conversations, scores, sort]);
+
+  // Contacts du carnet qui ont ROPE, sans conversation pour l'instant
+  const toDiscover = useMemo(() => {
+    const known = new Set(conversations.map(c => c.contact_id));
+    return (book?.matches ?? [])
+      .filter(m => !known.has(m.id))
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  }, [book, conversations]);
+
+  const changeSort = (value: Prefs['sort']) => {
+    setSort(value);
+    setPrefs({ sort: value });
+  };
+
   const handleRefresh = async () => {
     setRefreshing(true);
     await catchUpRef.current?.request();
     setRefreshing(false);
   };
 
+  const findConversation = async (phone: string): Promise<Conversation> => {
+    const result = await api.contacts.find(phone);
+    return {
+      conversation_id: result.conversationId,
+      contact_id: result.user.id,
+      display_name: result.user.displayName,
+      phone_last4: result.user.phoneLast4,
+      public_key: result.user.publicKey,
+      last_ciphertext: null,
+      last_message_at: null,
+    };
+  };
+
   const handleSearch = async () => {
     if (!searchPhone.trim()) return;
     setSearching(true);
     try {
-      const result = await api.contacts.find(searchPhone.trim());
-      // Add or update conversation
-      setConversations(prev => {
-        const exists = prev.find(c => c.conversation_id === result.conversationId);
-        if (exists) return prev;
-        return [{
-          conversation_id: result.conversationId,
-          contact_id: result.user.id,
-          display_name: result.user.displayName,
-          phone_last4: result.user.phoneLast4,
-          public_key: result.user.publicKey,
-          last_ciphertext: null,
-          last_message_at: null,
-        }, ...prev];
-      });
+      // « 0471 23 45 67 » suffit : l'indicatif est celui de l'utilisateur
+      const phone = toE164(searchPhone, await SecureStore.getItemAsync('state_owner_phone'));
+      if (!phone) {
+        Alert.alert('Numéro invalide', 'Vérifiez le numéro, par exemple +32 471 23 45 67.');
+        return;
+      }
+      const conv = await findConversation(phone);
+      setConversations(prev =>
+        prev.some(c => c.conversation_id === conv.conversation_id) ? prev : [conv, ...prev]);
       setSearchPhone('');
     } catch (err: any) {
-      Alert.alert('Introuvable', err.message);
+      if (isTransient(err)) Alert.alert('Erreur', err.message);
+      else Alert.alert('Introuvable', 'Ce numéro n\'est pas inscrit sur ROPE.');
     } finally {
       setSearching(false);
     }
   };
 
-  const renderItem = ({ item }: { item: Conversation }) => (
-    <TouchableOpacity style={styles.item} onPress={() => onOpenConversation(item)}>
-      <View style={styles.avatar}>
-        <Text style={styles.avatarText}>
-          {item.contact_deleted ? '–' : (item.display_name || `···${item.phone_last4}`)[0].toUpperCase()}
-        </Text>
-      </View>
-      <View style={styles.itemContent}>
-        <Text style={styles.itemName}>
-          {contactLabel(item)}
-        </Text>
-        <Text style={styles.itemPreview} numberOfLines={1}>
-          {item.contact_deleted ? 'Historique conservé sur ce téléphone'
-            : item.last_ciphertext ? '🔒 Message chiffré' : 'Démarrer la conversation'}
-        </Text>
-      </View>
-      {item.last_message_at && (
-        <Text style={styles.itemTime}>
-          {new Date(item.last_message_at).toLocaleTimeString('fr-BE', {
-            hour: '2-digit', minute: '2-digit',
-          })}
-        </Text>
-      )}
-    </TouchableOpacity>
-  );
-
-  const handleExport = async () => {
+  const openMatch = async (match: PhonebookMatch) => {
     try {
-      await shareExport(await api.account.export());
+      onOpenConversation(await findConversation(match.phone), book);
     } catch (err: any) {
-      Alert.alert('Erreur', err.message);
+      Alert.alert('Conversation impossible', err.message);
     }
   };
 
-  const handleMenu = () => {
-    Alert.alert(
-      'Menu',
-      undefined,
-      [
-        { text: 'Se déconnecter', onPress: logout },
-        { text: 'Exporter mes données (RGPD)', onPress: handleExport },
-        {
-          text: 'Supprimer mon compte',
-          style: 'destructive',
-          onPress: () => {
-            Alert.alert(
-              'Supprimer le compte ?',
-              'Toutes vos données seront effacées définitivement (RGPD). Les messages déjà reçus par vos contacts restent sur leurs téléphones. Cette action est irréversible.',
-              [
-                { text: 'Annuler', style: 'cancel' },
-                {
-                  text: 'Supprimer',
-                  style: 'destructive',
-                  onPress: async () => {
-                    try {
-                      await api.account.delete();
-                      // GDPR: wipe ALL local crypto state + decrypted history.
-                      // A re-registration must start from a clean slate — stale
-                      // identity keys / ratchet states would desync new sessions.
-                      await wipeAllCryptoState();
-                      await wipeMessageStore();
-                      await logout();
-                    } catch (err: any) {
-                      Alert.alert('Erreur', err.message);
-                    }
-                  },
-                },
-              ]
-            );
-          },
-        },
-        { text: 'Annuler', style: 'cancel' },
-      ]
+  const renderItem = ({ item }: { item: Conversation }) => {
+    const label = contactLabel(item, book);
+    return (
+      <TouchableOpacity
+        style={styles.item}
+        onPress={() => onOpenConversation(item, book)}
+        accessibilityRole="button"
+      >
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>
+            {item.contact_deleted ? '–' : label.replace(/^[+·]+/, '').charAt(0).toUpperCase()}
+          </Text>
+        </View>
+        <View style={styles.itemContent}>
+          <View style={styles.nameLine}>
+            <Text style={styles.itemName} numberOfLines={1}>{label}</Text>
+            <Stars count={stars[item.conversation_id] ?? 0} />
+          </View>
+          <Text style={styles.itemPreview} numberOfLines={1}>
+            {item.contact_deleted ? 'Historique conservé sur ce téléphone'
+              : item.last_ciphertext ? '🔒 Message chiffré' : 'Démarrer la conversation'}
+          </Text>
+        </View>
+        {item.last_message_at && (
+          <Text style={styles.itemTime}>{shortDate(item.last_message_at)}</Text>
+        )}
+      </TouchableOpacity>
     );
   };
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
         <Text style={styles.headerTitle}>ROPE</Text>
-        <TouchableOpacity onPress={handleMenu}>
-          <Text style={styles.logoutBtn}>⋯</Text>
+        <TouchableOpacity
+          onPress={onOpenProfile}
+          style={styles.iconBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Menu : profil et réglages"
+        >
+          <Text style={styles.menuText}>⋯</Text>
         </TouchableOpacity>
       </View>
 
@@ -198,28 +241,51 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
       <View style={styles.searchBar}>
         <TextInput
           style={styles.searchInput}
-          placeholder="Ajouter par numéro (+32…)"
-          placeholderTextColor="#555"
+          placeholder="Ajouter par numéro"
+          placeholderTextColor={theme.textFaint}
           keyboardType="phone-pad"
           value={searchPhone}
           onChangeText={setSearchPhone}
           onSubmitEditing={handleSearch}
+          accessibilityLabel="Numéro du contact à ajouter"
         />
         <TouchableOpacity
           style={[styles.searchBtn, searching && styles.disabled]}
           onPress={handleSearch}
           disabled={searching}
+          accessibilityRole="button"
+          accessibilityLabel="Ajouter"
         >
-          <Text style={styles.searchBtnText}>+</Text>
+          {searching
+            ? <ActivityIndicator color={theme.onAccent} size="small" />
+            : <Text style={styles.searchBtnText}>+</Text>}
         </TouchableOpacity>
       </View>
 
+      {conversations.length > 1 && (
+        <View style={styles.sortBar}>
+          {SORTS.map(o => (
+            <TouchableOpacity
+              key={o.value}
+              style={[styles.sortBtn, sort === o.value && styles.sortBtnOn]}
+              onPress={() => changeSort(o.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: sort === o.value }}
+            >
+              <Text style={[styles.sortText, sort === o.value && styles.sortTextOn]}>{o.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
       <FlatList
-        data={conversations}
+        data={sorted}
+        extraData={[stars, book, theme]}
         keyExtractor={(item) => item.conversation_id}
         renderItem={renderItem}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#4f9eff" />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={theme.accent} />
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -229,23 +295,51 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
             <Text style={styles.emptyHint}>
               {offline
                 ? 'Vos conversations s\'afficheront au retour du réseau.'
-                : 'Ajoutez un contact en entrant son numéro ci-dessus.'}
+                : 'Ajoutez un contact en entrant son numéro ci-dessus, ou synchronisez vos contacts depuis le menu ⋯.'}
             </Text>
           </View>
         }
+        ListFooterComponent={toDiscover.length === 0 ? null : (
+          <View>
+            <Text style={styles.section}>Vos contacts sur ROPE</Text>
+            {toDiscover.map(m => (
+              <TouchableOpacity
+                key={m.id}
+                style={styles.item}
+                onPress={() => openMatch(m)}
+                accessibilityRole="button"
+              >
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{m.name.charAt(0).toUpperCase()}</Text>
+                </View>
+                <View style={styles.itemContent}>
+                  <Text style={styles.itemName} numberOfLines={1}>{m.name}</Text>
+                  <Text style={styles.itemPreview}>Démarrer la conversation</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
       />
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom - 8, 4) }]}>
         <Text style={styles.footerText}>
-          🔒 End-to-end encrypted · EU-hosted · GDPR
+          🔒 Chiffré de bout en bout · Hébergé dans l'UE
         </Text>
         {/* Liens légaux toujours visibles (Apple 5.1.1, Google Play) */}
         <View style={styles.footerLinks}>
-          <TouchableOpacity onPress={() => openLegalPage(PRIVACY_URL)} accessibilityRole="link">
+          <TouchableOpacity
+            style={styles.footerBtn}
+            onPress={() => openLegalPage(PRIVACY_URL)}
+            accessibilityRole="link"
+          >
             <Text style={styles.footerLink}>Confidentialité</Text>
           </TouchableOpacity>
-          <Text style={styles.footerSep}>·</Text>
-          <TouchableOpacity onPress={() => openLegalPage(TERMS_URL)} accessibilityRole="link">
+          <TouchableOpacity
+            style={styles.footerBtn}
+            onPress={() => openLegalPage(TERMS_URL)}
+            accessibilityRole="link"
+          >
             <Text style={styles.footerLink}>Conditions d'utilisation</Text>
           </TouchableOpacity>
         </View>
@@ -254,58 +348,65 @@ export default function ConversationListScreen({ onOpenConversation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0a0f' },
+const useStyles = makeStyles(t => ({
+  container: { flex: 1, backgroundColor: t.bg },
   header: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', paddingHorizontal: 20,
-    paddingTop: 60, paddingBottom: 16,
-    borderBottomWidth: 1, borderBottomColor: '#1a1a2e',
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingLeft: 20, paddingRight: 8, paddingBottom: 6,
+    borderBottomWidth: 1, borderBottomColor: t.line,
   },
-  headerTitle: { fontSize: 24, fontWeight: '800', color: '#4f9eff' },
-  logoutBtn: { color: '#555', fontSize: 14 },
+  headerTitle: { fontSize: 24, fontWeight: '800', color: t.accent },
+  iconBtn: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  menuText: { color: t.accent, fontSize: 24, fontWeight: '700' },
   searchBar: {
     flexDirection: 'row', gap: 8,
     paddingHorizontal: 16, paddingVertical: 12,
-    borderBottomWidth: 1, borderBottomColor: '#1a1a2e',
+    borderBottomWidth: 1, borderBottomColor: t.line,
   },
   searchInput: {
-    flex: 1, backgroundColor: '#161622',
-    borderRadius: 10, paddingHorizontal: 14,
-    paddingVertical: 10, color: '#fff', fontSize: 15,
-    borderWidth: 1, borderColor: '#2a2a40',
+    flex: 1, minHeight: TOUCH, backgroundColor: t.surface,
+    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8,
+    color: t.text, fontSize: 16, ...INPUT_RESET, borderWidth: 1, borderColor: t.border,
   },
   searchBtn: {
-    backgroundColor: '#4f9eff', borderRadius: 10,
-    width: 44, alignItems: 'center', justifyContent: 'center',
+    minWidth: TOUCH + 4, minHeight: TOUCH, backgroundColor: t.accentFill,
+    borderRadius: 12, alignItems: 'center', justifyContent: 'center',
   },
-  searchBtnText: { color: '#fff', fontSize: 22, fontWeight: '300' },
-  disabled: { opacity: 0.4 },
+  searchBtnText: { color: t.onAccent, fontSize: 24, fontWeight: '400' },
+  disabled: { opacity: 0.45 },
+  sortBar: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8 },
+  sortBtn: {
+    minHeight: TOUCH, paddingHorizontal: 16, borderRadius: TOUCH / 2,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  sortBtnOn: { backgroundColor: t.avatar },
+  sortText: { color: t.textSoft, fontSize: 15 },
+  sortTextOn: { color: t.accent, fontWeight: '700' },
   item: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 16, paddingVertical: 14,
-    borderBottomWidth: 1, borderBottomColor: '#111120',
+    minHeight: 72, flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 16, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: t.line,
   },
   avatar: {
-    width: 46, height: 46, borderRadius: 23,
-    backgroundColor: '#1a2a4a',
-    alignItems: 'center', justifyContent: 'center',
-    marginRight: 12,
+    width: 48, height: 48, borderRadius: 24, backgroundColor: t.avatar,
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
   },
-  avatarText: { color: '#4f9eff', fontSize: 18, fontWeight: '700' },
+  avatarText: { color: t.accent, fontSize: 19, fontWeight: '700' },
   itemContent: { flex: 1 },
-  itemName: { color: '#fff', fontSize: 16, fontWeight: '600', marginBottom: 3 },
-  itemPreview: { color: '#555', fontSize: 13 },
-  itemTime: { color: '#444', fontSize: 12 },
-  empty: { alignItems: 'center', paddingTop: 80 },
-  emptyText: { color: '#666', fontSize: 16, marginBottom: 8 },
-  emptyHint: { color: '#444', fontSize: 13, textAlign: 'center', paddingHorizontal: 32 },
-  footer: {
-    paddingTop: 12, paddingBottom: 4, alignItems: 'center',
-    borderTopWidth: 1, borderTopColor: '#111120',
+  nameLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
+  itemName: { flexShrink: 1, color: t.text, fontSize: 17, fontWeight: '600' },
+  itemPreview: { color: t.textFaint, fontSize: 14 },
+  itemTime: { color: t.textFaint, fontSize: 13, marginLeft: 8 },
+  section: {
+    color: t.textSoft, fontSize: 13, fontWeight: '600', textTransform: 'uppercase',
+    letterSpacing: 0.8, paddingHorizontal: 16, paddingTop: 24, paddingBottom: 8,
   },
-  footerText: { color: '#333', fontSize: 11 },
-  footerLinks: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  footerLink: { color: '#4f9eff', fontSize: 12, paddingVertical: 10, paddingHorizontal: 4 },
-  footerSep: { color: '#333', fontSize: 12 },
-});
+  empty: { alignItems: 'center', paddingTop: 80 },
+  emptyText: { color: t.textSoft, fontSize: 17, marginBottom: 8 },
+  emptyHint: { color: t.textFaint, fontSize: 14, lineHeight: 20, textAlign: 'center', paddingHorizontal: 32 },
+  footer: { paddingTop: 8, alignItems: 'center', borderTopWidth: 1, borderTopColor: t.line },
+  footerText: { color: t.textFaint, fontSize: 12 },
+  footerLinks: { flexDirection: 'row', gap: 8 },
+  footerBtn: { minHeight: TOUCH, paddingHorizontal: 8, justifyContent: 'center' },
+  footerLink: { color: t.accent, fontSize: 14 },
+}));

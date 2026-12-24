@@ -1,16 +1,21 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
-  StyleSheet, KeyboardAvoidingView, Platform,
+  KeyboardAvoidingView, Platform,
   ActivityIndicator, Alert, ScrollView,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../services/authContext';
 import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 
 type Step = 'phone' | 'otp';
 
 export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
   const { requestOtp, verifyOtp } = useAuth();
+  const styles = useStyles();
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [step, setStep] = useState<Step>('phone');
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
@@ -58,7 +63,7 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
-        contentContainerStyle={styles.inner}
+        contentContainerStyle={[styles.inner, { paddingTop: insets.top + 8 }]}
         keyboardShouldPersistTaps="handled"
       >
         <Text style={styles.logo}>ROPE</Text>
@@ -70,8 +75,11 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
             <TextInput
               style={styles.input}
               placeholder="+32 471 23 45 67"
-              placeholderTextColor="#666"
+              placeholderTextColor={theme.textFaint}
               keyboardType="phone-pad"
+              autoComplete="tel"
+              textContentType="telephoneNumber"
+              accessibilityLabel="Votre numéro de téléphone"
               value={phone}
               onChangeText={setPhone}
               autoFocus
@@ -105,9 +113,10 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
               style={[styles.button, (loading || !accepted) && styles.buttonDisabled]}
               onPress={handleRequestOtp}
               disabled={loading || !accepted}
+              accessibilityRole="button"
             >
               {loading
-                ? <ActivityIndicator color="#fff" />
+                ? <ActivityIndicator color={theme.onAccent} />
                 : <Text style={styles.buttonText}>Recevoir le code →</Text>
               }
             </TouchableOpacity>
@@ -126,9 +135,12 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
             )}
             <TextInput
               style={[styles.input, styles.otpInput]}
-              placeholder="123456"
-              placeholderTextColor="#666"
+              placeholder="······"
+              placeholderTextColor={theme.textFaint}
               keyboardType="number-pad"
+              autoComplete="sms-otp"
+              textContentType="oneTimeCode"
+              accessibilityLabel="Code de vérification"
               maxLength={6}
               value={code}
               onChangeText={setCode}
@@ -138,13 +150,18 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
               style={[styles.button, loading && styles.buttonDisabled]}
               onPress={handleVerifyOtp}
               disabled={loading}
+              accessibilityRole="button"
             >
               {loading
-                ? <ActivityIndicator color="#fff" />
+                ? <ActivityIndicator color={theme.onAccent} />
                 : <Text style={styles.buttonText}>Valider</Text>
               }
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => { setStep('phone'); setCode(''); }}>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => { setStep('phone'); setCode(''); }}
+              accessibilityRole="button"
+            >
               <Text style={styles.back}>← Changer de numéro</Text>
             </TouchableOpacity>
           </>
@@ -154,78 +171,61 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0a0f' },
+const useStyles = makeStyles(t => ({
+  container: { flex: 1, backgroundColor: t.bg },
   inner: {
     flexGrow: 1, justifyContent: 'center',
-    paddingHorizontal: 32, paddingTop: 32, paddingBottom: 48,
+    paddingHorizontal: 32, paddingBottom: 48,
   },
   logo: {
     fontSize: 42, fontWeight: '800',
-    color: '#4f9eff', letterSpacing: -1,
+    color: t.accent, letterSpacing: -1,
     marginBottom: 6,
   },
-  tagline: {
-    fontSize: 15, color: '#888',
-    marginBottom: 48,
-  },
+  tagline: { fontSize: 16, color: t.textSoft, marginBottom: 48 },
   label: {
-    fontSize: 13, color: '#aaa',
+    fontSize: 13, color: t.textSoft,
     marginBottom: 8, fontWeight: '600',
     textTransform: 'uppercase', letterSpacing: 1,
   },
   input: {
-    backgroundColor: '#161622',
-    borderWidth: 1, borderColor: '#2a2a40',
-    borderRadius: 12,
-    padding: 16, fontSize: 18,
-    color: '#fff', marginBottom: 16,
+    minHeight: TOUCH_PRIMARY, backgroundColor: t.surface,
+    borderWidth: 1, borderColor: t.border,
+    borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12,
+    fontSize: 18, ...INPUT_RESET, color: t.text, marginBottom: 16,
   },
-  otpInput: {
-    fontSize: 28, textAlign: 'center',
-    letterSpacing: 8,
-  },
+  otpInput: { fontSize: 28, textAlign: 'center', letterSpacing: 8 },
   button: {
-    backgroundColor: '#4f9eff',
-    borderRadius: 12, padding: 16,
-    alignItems: 'center', marginBottom: 16,
+    minHeight: TOUCH_PRIMARY, backgroundColor: t.accentFill,
+    borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 16,
   },
   buttonDisabled: { opacity: 0.5 },
+  buttonText: { color: t.onAccent, fontSize: 17, fontWeight: '700' },
   termsRow: {
-    flexDirection: 'row', alignItems: 'center',
-    gap: 12, paddingVertical: 4, marginBottom: 8,
+    minHeight: TOUCH, flexDirection: 'row', alignItems: 'center',
+    gap: 12, paddingVertical: 8, marginBottom: 8,
   },
   checkbox: {
-    width: 24, height: 24, borderRadius: 6,
-    borderWidth: 1.5, borderColor: '#4f9eff',
+    width: 28, height: 28, borderRadius: 7,
+    borderWidth: 1.5, borderColor: t.accent,
     alignItems: 'center', justifyContent: 'center',
   },
-  checkboxOn: { backgroundColor: '#4f9eff' },
-  checkmark: { color: '#fff', fontSize: 15, fontWeight: '800' },
-  termsText: { flex: 1, color: '#aaa', fontSize: 14, lineHeight: 20 },
-  link: { color: '#4f9eff', textDecorationLine: 'underline' },
-  zeroTolerance: {
-    color: '#777', fontSize: 12, lineHeight: 17,
-    marginBottom: 16,
-  },
-  buttonText: {
-    color: '#fff', fontSize: 16,
-    fontWeight: '700',
-  },
+  checkboxOn: { backgroundColor: t.accentFill, borderColor: t.accentFill },
+  checkmark: { color: t.onAccent, fontSize: 17, fontWeight: '800' },
+  termsText: { flex: 1, color: t.textSoft, fontSize: 15, lineHeight: 22 },
+  link: { color: t.accent, textDecorationLine: 'underline' },
+  zeroTolerance: { color: t.textFaint, fontSize: 13, lineHeight: 18, marginBottom: 16 },
   hint: {
-    color: '#555', fontSize: 12,
-    textAlign: 'center', lineHeight: 18,
-    marginTop: 16,
+    color: t.textFaint, fontSize: 13,
+    textAlign: 'center', lineHeight: 18, marginTop: 16,
   },
-  back: {
-    color: '#4f9eff', textAlign: 'center',
-    fontSize: 14, marginTop: 8,
-  },
+  backBtn: { minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  back: { color: t.accent, textAlign: 'center', fontSize: 16 },
   devBanner: {
-    backgroundColor: '#2a1a00',
-    borderWidth: 1, borderColor: '#f90',
+    backgroundColor: t.warnBg, borderWidth: 1, borderColor: t.ephemeral,
     borderRadius: 8, padding: 10,
-    color: '#f90', fontSize: 13,
+    color: t.ephemeral, fontSize: 13,
     textAlign: 'center', marginBottom: 12,
   },
-});
+}));

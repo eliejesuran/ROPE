@@ -35,6 +35,8 @@ interface AuthContextType {
   requestOtp: (phone: string) => Promise<{ devCode?: string }>;
   verifyOtp: (phone: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Nom vu par les contacts ; null l'efface. */
+  updateDisplayName: (name: string | null) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -212,8 +214,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   };
 
+  const updateDisplayName = async (name: string | null) => {
+    if (!user) return;
+    const { displayName } = await api.account.updateDisplayName(name);
+    const next = { ...user, displayName };
+    await SecureStore.setItemAsync('user_data', JSON.stringify(next));
+    setUser(next);
+  };
+
   return (
-    <AuthContext.Provider value={{ user, isLoading, requestOtp, verifyOtp, logout }}>
+    <AuthContext.Provider value={{ user, isLoading, requestOtp, verifyOtp, logout, updateDisplayName }}>
       {children}
     </AuthContext.Provider>
   );

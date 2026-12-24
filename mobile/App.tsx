@@ -1,47 +1,75 @@
-import React, { useState } from 'react';
-import { StatusBar } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { BackHandler, StatusBar } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/services/authContext';
+import { getPrefs, setPrefs } from './src/services/prefs';
+import { useTheme } from './src/services/theme';
+import type { ContactBook } from './src/services/contactBook';
 import AuthScreen from './src/screens/AuthScreen';
 import ConversationListScreen from './src/screens/ConversationListScreen';
 import ChatScreen from './src/screens/ChatScreen';
+import ProfileScreen, { NameStep } from './src/screens/ProfileScreen';
 
-type Screen = 'auth' | 'conversations' | 'chat';
+type Screen =
+  | { name: 'conversations' }
+  | { name: 'profile' }
+  | { name: 'chat'; conversation: any; book: ContactBook | null };
+
+const HOME: Screen = { name: 'conversations' };
 
 function AppNavigator() {
   const { user, isLoading } = useAuth();
-  const [screen, setScreen] = useState<Screen>('conversations');
-  const [activeConversation, setActiveConversation] = useState<any>(null);
+  const [screen, setScreen] = useState<Screen>(HOME);
+  const [askName, setAskName] = useState<boolean | null>(null);   // null : pas encore su
+  const goHome = () => setScreen(HOME);
+
+  // Un nouveau compte se voit proposer un nom, une seule fois
+  const userId = user?.id;
+  const hasName = !!user?.displayName;
+  useEffect(() => {
+    setScreen(HOME);
+    setAskName(userId && !hasName ? null : false);
+    if (userId && !hasName) getPrefs().then(p => setAskName(!p.nameAsked));
+  }, [userId]);
+
+  // Bouton retour d'Android : revenir à la liste, au lieu de quitter l'app
+  const atHome = screen.name === 'conversations';
+  useEffect(() => {
+    if (atHome) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { goHome(); return true; });
+    return () => sub.remove();
+  }, [atHome]);
 
   if (isLoading) return null;
-
-  if (!user) {
-    return <AuthScreen onSuccess={() => setScreen('conversations')} />;
+  if (!user) return <AuthScreen onSuccess={goHome} />;
+  if (askName === null) return null;
+  if (askName) {
+    return <NameStep onDone={() => { setAskName(false); setPrefs({ nameAsked: true }); }} />;
   }
-
-  if (screen === 'chat' && activeConversation) {
-    return (
-      <ChatScreen
-        conversation={activeConversation}
-        onBack={() => { setScreen('conversations'); setActiveConversation(null); }}
-      />
-    );
+  if (screen.name === 'profile') return <ProfileScreen onBack={goHome} />;
+  if (screen.name === 'chat') {
+    return <ChatScreen conversation={screen.conversation} initialBook={screen.book} onBack={goHome} />;
   }
-
   return (
     <ConversationListScreen
-      onOpenConversation={(conv) => {
-        setActiveConversation(conv);
-        setScreen('chat');
-      }}
+      onOpenConversation={(conversation, book) => setScreen({ name: 'chat', conversation, book })}
+      onOpenProfile={() => setScreen({ name: 'profile' })}
     />
   );
 }
 
+function ThemedStatusBar() {
+  const { dark, bg } = useTheme();
+  return <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} backgroundColor={bg} />;
+}
+
 export default function App() {
   return (
-    <AuthProvider>
-      <StatusBar barStyle="light-content" backgroundColor="#0a0a0f" />
-      <AppNavigator />
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <ThemedStatusBar />
+        <AppNavigator />
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }

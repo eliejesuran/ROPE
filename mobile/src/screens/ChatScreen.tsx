@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, KeyboardAvoidingView, Platform, Alert,
-  ActivityIndicator, AppState, Modal,
+  KeyboardAvoidingView, Platform, Alert,
+  ActivityIndicator, AppState, Keyboard, ScrollView,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
@@ -19,7 +20,12 @@ import {
   getPlaintext, setPlaintext, getHistory, rememberMeta, deleteConversationStore,
 } from '../services/messageStore';
 import { createCatchUp, fetchMissed, type CatchUp } from '../services/catchUp';
-import { contactLabel } from '../services/contact';
+import { contactLabel, originalName } from '../services/contact';
+import { getContactBook, setNickname, type ContactBook } from '../services/contactBook';
+import { createEchoGuard } from '../services/composer';
+import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
+import { Sheet, SheetAction } from '../components/Sheet';
+import { useKeyboardOpen } from '../components/useKeyboardOpen';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
 const TTL_OPTIONS: Array<{ label: string; value: number | null }> = [
@@ -50,6 +56,8 @@ interface Props {
     public_key: string;
     contact_deleted?: boolean;
   };
+  /** Noms donnés aux contacts, déjà lus par la liste : pas de nom qui change à l'ouverture. */
+  initialBook?: ContactBook | null;
   onBack: () => void;
 }
 
@@ -73,8 +81,13 @@ function formatExpiry(expiresAt: string): string {
   return `${Math.floor(secs / 86400)}j`;
 }
 
-export default function ChatScreen({ conversation, onBack }: Props) {
+export default function ChatScreen({ conversation, initialBook, onBack }: Props) {
   const { user } = useAuth();
+  const styles = useStyles();
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const keyboardOpen = useKeyboardOpen();
+  const [book, setBook] = useState<ContactBook | null>(initialBook ?? null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -86,7 +99,10 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   const [tick, setTick] = useState(0);             // re-render driver for 🔥 countdowns
   const [identityChanged, setIdentityChanged] = useState(false); // reset-protocol banner
   const [blocked, setBlocked] = useState(false);       // contact bloqué par moi
-  const [reportOpen, setReportOpen] = useState(false); // choix du motif de signalement
+  // Une seule feuille dont le contenu change : iOS n'enchaîne pas bien deux Modal
+  const [sheet, setSheet] = useState<'menu' | 'report' | 'rename'>('menu');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [nickname, setNicknameInput] = useState('');
   const flatListRef = useRef<FlatList>(null);
   const loadingOlder = useRef(false);
   const suppressAutoScroll = useRef(false);        // pagination prepend must not yank to bottom
@@ -96,6 +112,15 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   // Compte supprimé : plus de clés ni de messages côté serveur. L'historique
   // déjà déchiffré reste sur ce téléphone, en lecture seule.
   const contactDeleted = conversation.contact_deleted === true;
+  const echoGuard = useRef(createEchoGuard()).current;
+  // Envois dont la réponse n'est pas (encore) arrivée, par iv. Si elle s'est
+  // perdue en route, le message est peut-être quand même sur le serveur : on l'y
+  // reconnaît, au lieu de laisser croire à un échec et de le faire renvoyer.
+  const unconfirmed = useRef(new Map<string, string>()).current;
+
+  useEffect(() => {
+    if (!initialBook) getContactBook().then(setBook);
+  }, []);
 
   // Resolve one message to plaintext.
   // DR keys are single-use (forward secrecy): a message decrypts exactly ONCE,
@@ -108,6 +133,14 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     if (cached !== null) return { ...msg, plaintext: cached };
 
     if (msg.sender_id === user!.id) {
+      const text = unconfirmed.get(msg.iv);
+      if (text !== undefined) {
+        await setPlaintext(convId, msg.id, text, msg.expires_at,
+          { senderId: msg.sender_id, sentAt: msg.sent_at });
+        unconfirmed.delete(msg.iv);
+        setInput(current => (current.trim() === text ? '' : current));
+        return { ...msg, plaintext: text };
+      }
       return { ...msg, plaintext: '[Envoyé depuis un autre appareil]', error: true };
     }
 
@@ -332,6 +365,18 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     };
   }, [convId]);
 
+  // Clavier affiché : les derniers messages restent visibles au-dessus du champ.
+  // La vue native, et pas FlatList.scrollToEnd : pendant l'animation, un
+  // événement de défilement lui rend l'ancienne hauteur, et elle ne bouge pas.
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidShow', () => {
+      // (React Native annonce ici un élément JSX ; c'est la ScrollView)
+      const scroll = flatListRef.current?.getScrollResponder() as unknown as ScrollView | null;
+      scroll?.scrollToEnd({ animated: true });
+    });
+    return () => sub.remove();
+  }, []);
+
   // ── Signalement et blocage ────────────────────────────────────────────────
   const contactId = conversation.contact_id;
 
@@ -366,7 +411,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
   };
 
   const sendReport = async (reason: ReportReason) => {
-    setReportOpen(false);
+    setSheetOpen(false);
     try {
       await api.moderation.report(convId, reason);
       Alert.alert('Merci', 'Votre signalement a bien été envoyé. Notre équipe l\'examinera.');
@@ -396,36 +441,44 @@ export default function ChatScreen({ conversation, onBack }: Props) {
     );
   };
 
-  const openContactMenu = () => {
-    Alert.alert(
-      contactLabel(conversation),
-      undefined,
-      [
-        { text: 'Signaler', onPress: () => setReportOpen(true) },
-        contactDeleted
-          ? { text: 'Supprimer la conversation', style: 'destructive', onPress: confirmDeleteConversation }
-          : blocked
-            ? { text: 'Débloquer', onPress: toggleBlock }
-            : { text: 'Bloquer', style: 'destructive', onPress: toggleBlock },
-        { text: 'Annuler', style: 'cancel' },
-      ]
-    );
+  const openRename = () => {
+    setNicknameInput(book?.nicknames[contactId] ?? '');
+    setSheet('rename');
+  };
+
+  const saveNickname = async (name: string) => {
+    setSheetOpen(false);
+    try {
+      setBook(await setNickname(contactId, name));
+    } catch {
+      Alert.alert('Nom non enregistré', 'Réessayez dans un instant.');
+    }
   };
 
   // ── Send message ──────────────────────────────────────────────────────────
+  const handleChangeText = (text: string) => {
+    if (echoGuard.isEcho(text)) return;   // le message parti qui revient (composer.ts)
+    setInput(text);
+  };
+
   const handleSend = async () => {
     if (!input.trim() || !drReady || sending) return;
     const text = input.trim();
+    echoGuard.sent(text);
     setInput('');
     setSending(true);
+    let sentIv: string | null = null;
     try {
       const { ciphertext, iv, header } = await drEncrypt(convId, text);
       const ratchetHeader = JSON.stringify(header);
       const expiresIn = TTL_OPTIONS[ttlIndex].value;
+      sentIv = iv;
+      unconfirmed.set(iv, text);
       const { id, sentAt, expiresAt } = await api.messages.send(convId, ciphertext, iv, ratchetHeader, expiresIn);
       // Own messages can never be re-decrypted (sending-chain key) — persist
       // before any reload can look them up, or they'd show as "other device"
       await setPlaintext(convId, id, text, expiresAt, { senderId: user!.id, sentAt }).catch(() => {});
+      unconfirmed.delete(iv);
       // upsert: a catch-up pass may already have listed it
       setMessages(prev => upsertMessage(prev, {
         id, sender_id: user!.id,
@@ -433,12 +486,26 @@ export default function ChatScreen({ conversation, onBack }: Props) {
         expires_at: expiresAt, plaintext: text,
       }));
     } catch (err: any) {
+      if (sentIv && isTransient(err)) {
+        // Réponse perdue : le serveur a peut-être reçu le message. S'il l'a,
+        // loadMissed l'affiche et le retire de `unconfirmed`.
+        await loadMissed().catch(() => {});
+        if (!unconfirmed.has(sentIv)) return;
+      } else if (sentIv) {
+        unconfirmed.delete(sentIv);   // refusé par le serveur : jamais envoyé
+      }
+      setInput(current => current || text);
       Alert.alert('Message non envoyé', err.message);
-      setInput(text);
     } finally {
       setSending(false);
     }
   };
+
+  // Un message éphémère quitte l'écran à l'expiration, sans attendre la réouverture
+  const visibleMessages = useMemo(
+    () => messages.filter(m => !m.expires_at || new Date(m.expires_at).getTime() > Date.now()),
+    [messages, tick],
+  );
 
   const renderMessage = ({ item }: { item: Message }) => {
     const isMine = item.sender_id === user?.id;
@@ -462,6 +529,7 @@ export default function ChatScreen({ conversation, onBack }: Props) {
 
   const isEstablished = keyStatus === 'ready';
   const canTypeAndSend = isEstablished && drReady && !blocked;
+  const ttl = TTL_OPTIONS[ttlIndex];
 
   return (
     <KeyboardAvoidingView
@@ -469,13 +537,18 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+      <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
+        <TouchableOpacity
+          onPress={onBack}
+          style={styles.iconBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Retour"
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={styles.headerInfo}>
-          <Text style={styles.headerName}>
-            {contactLabel(conversation)}
+          <Text style={styles.headerName} numberOfLines={1}>
+            {contactLabel(conversation, book)}
           </Text>
           <Text style={styles.headerSub}>
             {contactDeleted ? 'Historique conservé sur ce téléphone'
@@ -486,11 +559,11 @@ export default function ChatScreen({ conversation, onBack }: Props) {
           </Text>
         </View>
         {!contactDeleted && keyStatus === 'establishing' && (
-          <ActivityIndicator color="#4f9eff" size="small" style={{ marginRight: 4 }} />
+          <ActivityIndicator color={theme.accent} size="small" />
         )}
         <TouchableOpacity
-          onPress={openContactMenu}
-          style={styles.menuBtn}
+          onPress={() => { setSheet('menu'); setSheetOpen(true); }}
+          style={styles.iconBtn}
           accessibilityRole="button"
           accessibilityLabel="Options du contact"
         >
@@ -545,11 +618,11 @@ export default function ChatScreen({ conversation, onBack }: Props) {
 
       {/* Messages */}
       {loading
-        ? <ActivityIndicator style={{ flex: 1 }} color="#4f9eff" />
+        ? <ActivityIndicator style={{ flex: 1 }} color={theme.accent} />
         : (
           <FlatList
             ref={flatListRef}
-            data={messages}
+            data={visibleMessages}
             extraData={tick}
             keyExtractor={(item) => item.id}
             renderItem={renderMessage}
@@ -568,14 +641,18 @@ export default function ChatScreen({ conversation, onBack }: Props) {
       }
 
       {/* Input */}
-      {!contactDeleted && <View style={styles.inputBar}>
+      {!contactDeleted && <View
+        style={[styles.inputBar, { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 8) }]}
+      >
         <TouchableOpacity
           style={styles.ttlBtn}
+          accessibilityRole="button"
+          accessibilityLabel={ttl.value ? `Messages éphémères : ${ttl.label}` : 'Messages éphémères : désactivés'}
           onPress={() => setTtlIndex(i => (i + 1) % TTL_OPTIONS.length)}
           disabled={!canTypeAndSend}
         >
-          <Text style={[styles.ttlText, TTL_OPTIONS[ttlIndex].value !== null && styles.ttlActive]}>
-            {TTL_OPTIONS[ttlIndex].value ? `🔥${TTL_OPTIONS[ttlIndex].label}` : '∞'}
+          <Text style={[styles.ttlText, ttl.value !== null && styles.ttlActive]} maxFontSizeMultiplier={1.3}>
+            {ttl.value ? `🔥${ttl.label}` : '∞'}
           </Text>
         </TouchableOpacity>
         <TextInput
@@ -587,9 +664,9 @@ export default function ChatScreen({ conversation, onBack }: Props) {
             : !drReady                    ? 'En attente du premier message…'
             :                              'Message…'
           }
-          placeholderTextColor="#444"
+          placeholderTextColor={theme.textFaint}
           value={input}
-          onChangeText={setInput}
+          onChangeText={handleChangeText}
           multiline
           editable={canTypeAndSend}
           onSubmitEditing={handleSend}
@@ -599,119 +676,138 @@ export default function ChatScreen({ conversation, onBack }: Props) {
           style={[styles.sendBtn, (!canTypeAndSend || !input.trim() || sending) && styles.sendBtnDisabled]}
           onPress={handleSend}
           disabled={!canTypeAndSend || !input.trim() || sending}
+          accessibilityRole="button"
+          accessibilityLabel="Envoyer"
         >
           {sending
-            ? <ActivityIndicator color="#fff" size="small" />
+            ? <ActivityIndicator color={theme.onAccent} size="small" />
             : <Text style={styles.sendBtnText}>↑</Text>
           }
         </TouchableOpacity>
       </View>}
 
-      {/* Choix du motif de signalement */}
-      <Modal
-        visible={reportOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setReportOpen(false)}
+      <Sheet
+        visible={sheetOpen}
+        title={sheet === 'rename' ? 'Modifier le nom'
+          : sheet === 'report' ? 'Signaler ce contact'
+          : contactLabel(conversation, book)}
+        text={sheet === 'rename'
+            ? `Ce nom n'est visible que par vous, sur ce téléphone. Laissez vide pour revenir à « ${originalName(conversation, book)} ».`
+          : sheet === 'report'
+            ? 'Seul le motif est transmis. Le contenu de vos messages n\'est jamais envoyé au serveur.'
+          : contactDeleted ? undefined
+          : `Numéro se terminant par ${conversation.phone_last4}`}
+        onClose={() => setSheetOpen(false)}
       >
-        <TouchableOpacity
-          style={styles.modalBackdrop}
-          activeOpacity={1}
-          onPress={() => setReportOpen(false)}
-        >
-          <View style={styles.modalSheet}>
-            <Text style={styles.modalTitle}>Signaler ce contact</Text>
-            <Text style={styles.modalText}>
-              Seul le motif est transmis. Le contenu de vos messages n'est jamais envoyé au serveur.
-            </Text>
-            {REPORT_REASONS.map(r => (
-              <TouchableOpacity
-                key={r.value}
-                style={styles.modalOption}
-                onPress={() => sendReport(r.value)}
-              >
-                <Text style={styles.modalOptionText}>{r.label}</Text>
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity style={styles.modalCancel} onPress={() => setReportOpen(false)}>
-              <Text style={styles.modalCancelText}>Annuler</Text>
+        {sheet === 'menu' && !contactDeleted && (
+          <SheetAction label="Modifier le nom" onPress={openRename} />
+        )}
+        {sheet === 'menu' && <SheetAction label="Signaler" onPress={() => setSheet('report')} />}
+        {sheet === 'menu' && (contactDeleted
+          ? <SheetAction
+              label="Supprimer la conversation"
+              destructive
+              onPress={() => { setSheetOpen(false); confirmDeleteConversation(); }}
+            />
+          : <SheetAction
+              label={blocked ? 'Débloquer' : 'Bloquer'}
+              destructive={!blocked}
+              onPress={() => { setSheetOpen(false); toggleBlock(); }}
+            />)}
+
+        {sheet === 'rename' && (
+          <>
+            <TextInput
+              style={styles.renameInput}
+              value={nickname}
+              onChangeText={setNicknameInput}
+              placeholder={originalName(conversation, book)}
+              placeholderTextColor={theme.textFaint}
+              maxLength={40}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={() => saveNickname(nickname)}
+              accessibilityLabel="Nom du contact"
+            />
+            <TouchableOpacity
+              style={styles.renameSave}
+              onPress={() => saveNickname(nickname)}
+              accessibilityRole="button"
+            >
+              <Text style={styles.renameSaveText}>Enregistrer</Text>
             </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
+          </>
+        )}
+
+        {sheet === 'report' && REPORT_REASONS.map(r => (
+          <SheetAction key={r.value} label={r.label} onPress={() => sendReport(r.value)} />
+        ))}
+      </Sheet>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0a0f' },
+const useStyles = makeStyles(t => ({
+  container: { flex: 1, backgroundColor: t.bg },
   header: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingTop: 60, paddingBottom: 14, paddingHorizontal: 16,
-    borderBottomWidth: 1, borderBottomColor: '#1a1a2e', gap: 12,
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingBottom: 8, paddingHorizontal: 8,
+    borderBottomWidth: 1, borderBottomColor: t.line,
   },
-  backBtn: { padding: 4 },
-  backText: { color: '#4f9eff', fontSize: 22 },
-  menuBtn: { paddingHorizontal: 10, paddingVertical: 4 },
-  menuText: { color: '#4f9eff', fontSize: 22, fontWeight: '700' },
-  modalBackdrop: {
-    flex: 1, backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'flex-end', padding: 12,
-  },
-  modalSheet: {
-    backgroundColor: '#161622', borderRadius: 16,
-    borderWidth: 1, borderColor: '#2a2a40', padding: 16, gap: 8,
-  },
-  modalTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  modalText: { color: '#aaa', fontSize: 13, lineHeight: 18, marginBottom: 6 },
-  modalOption: {
-    backgroundColor: '#1a1a2e', borderRadius: 12,
-    paddingVertical: 14, paddingHorizontal: 14,
-  },
-  modalOptionText: { color: '#fff', fontSize: 15 },
-  modalCancel: { paddingVertical: 12, alignItems: 'center' },
-  modalCancelText: { color: '#4f9eff', fontSize: 15, fontWeight: '700' },
+  iconBtn: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  backText: { color: t.accent, fontSize: 24 },
+  menuText: { color: t.accent, fontSize: 24, fontWeight: '700' },
   headerInfo: { flex: 1 },
-  headerName: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  headerSub: { color: '#3a7a3a', fontSize: 11, marginTop: 2 },
+  headerName: { color: t.text, fontSize: 17, fontWeight: '700' },
+  headerSub: { color: t.ok, fontSize: 12, marginTop: 2 },
   statusBanner: {
-    backgroundColor: '#0f1a2e', borderBottomWidth: 1,
-    borderBottomColor: '#1a2a4a', padding: 12,
+    backgroundColor: t.infoBg, borderBottomWidth: 1,
+    borderBottomColor: t.line, padding: 12,
   },
-  statusBannerError: { backgroundColor: '#1a0f00', borderBottomColor: '#3a2000' },
-  statusBannerWarn: { backgroundColor: '#1a1505', borderBottomColor: '#3a3000' },
-  statusText: { color: '#aaa', fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  statusBannerError: { backgroundColor: t.errorBg },
+  statusBannerWarn: { backgroundColor: t.warnBg },
+  statusText: { color: t.textSoft, fontSize: 13, textAlign: 'center', lineHeight: 18 },
   messageList: { padding: 16, paddingBottom: 8 },
-  bubble: { maxWidth: '78%', borderRadius: 16, padding: 10, marginBottom: 8 },
-  bubbleMine: { alignSelf: 'flex-start', backgroundColor: '#1a3a6a', borderBottomLeftRadius: 4 },
-  bubbleTheirs: { alignSelf: 'flex-end', backgroundColor: '#1a1a2e', borderBottomRightRadius: 4 },
-  bubbleText: { color: '#fff', fontSize: 15, lineHeight: 20 },
-  bubbleError: { color: '#f66', fontStyle: 'italic' },
-  bubbleMeta: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 4 },
-  bubbleTime: { color: '#555', fontSize: 10 },
-  bubbleExpiry: { color: '#c65', fontSize: 10 },
+  bubble: { maxWidth: '78%', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 8 },
+  bubbleMine: { alignSelf: 'flex-start', backgroundColor: t.bubbleMine, borderBottomLeftRadius: 4 },
+  bubbleTheirs: { alignSelf: 'flex-end', backgroundColor: t.bubbleTheirs, borderBottomRightRadius: 4 },
+  bubbleText: { color: t.text, fontSize: 16, lineHeight: 22 },
+  bubbleError: { color: t.danger, fontStyle: 'italic' },
+  bubbleMeta: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 3 },
+  bubbleTime: { color: t.textSoft, fontSize: 11 },
+  bubbleExpiry: { color: t.ephemeral, fontSize: 11 },
   inputBar: {
-    flexDirection: 'row', alignItems: 'flex-end',
-    padding: 12, gap: 8,
-    borderTopWidth: 1, borderTopColor: '#1a1a2e', backgroundColor: '#0a0a0f',
+    flexDirection: 'row', alignItems: 'flex-end', gap: 8,
+    paddingHorizontal: 12, paddingTop: 8,
+    borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.bg,
   },
   textInput: {
-    flex: 1, backgroundColor: '#161622', borderRadius: 20,
-    paddingHorizontal: 16, paddingVertical: 10, color: '#fff',
-    fontSize: 15, maxHeight: 120, borderWidth: 1, borderColor: '#2a2a40',
+    flex: 1, minHeight: TOUCH, maxHeight: 132, backgroundColor: t.surface,
+    borderRadius: TOUCH / 2, borderWidth: 1, borderColor: t.border,
+    paddingHorizontal: 16, paddingTop: 11, paddingBottom: 11,
+    color: t.text, fontSize: 16, ...INPUT_RESET,
   },
-  textInputDisabled: { opacity: 0.4 },
+  textInputDisabled: { opacity: 0.6 },
   sendBtn: {
-    backgroundColor: '#4f9eff', width: 42, height: 42,
-    borderRadius: 21, alignItems: 'center', justifyContent: 'center',
+    width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2,
+    backgroundColor: t.accentFill, alignItems: 'center', justifyContent: 'center',
   },
-  sendBtnDisabled: { backgroundColor: '#1a2a4a' },
-  sendBtnText: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  sendBtnDisabled: { opacity: 0.4 },
+  sendBtnText: { color: t.onAccent, fontSize: 20, fontWeight: '700' },
   ttlBtn: {
-    width: 36, height: 36, borderRadius: 10,
-    backgroundColor: '#161622', borderWidth: 1, borderColor: '#2a2a40',
+    minWidth: TOUCH, minHeight: TOUCH, borderRadius: 12, paddingHorizontal: 4,
+    backgroundColor: t.surface, borderWidth: 1, borderColor: t.border,
     alignItems: 'center', justifyContent: 'center',
   },
-  ttlText: { color: '#555', fontSize: 12, fontWeight: '600' },
-  ttlActive: { color: '#c65' },
-});
+  ttlText: { color: t.textSoft, fontSize: 14, fontWeight: '600' },
+  ttlActive: { color: t.ephemeral },
+  renameInput: {
+    minHeight: TOUCH_PRIMARY, backgroundColor: t.bg, color: t.text, fontSize: 17, ...INPUT_RESET,
+    borderWidth: 1, borderColor: t.border, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10,
+  },
+  renameSave: {
+    minHeight: TOUCH_PRIMARY, borderRadius: 12, backgroundColor: t.accentFill,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  renameSaveText: { color: t.onAccent, fontSize: 16, fontWeight: '700' },
+}));
