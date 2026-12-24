@@ -2,6 +2,8 @@ import { io, Socket } from 'socket.io-client';
 import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
 import { API_URL as BASE_URL } from './config';
+import { api } from './api';
+import { setOffline } from './connection';
 
 let socket: Socket | null = null;
 
@@ -39,6 +41,10 @@ export async function connectSocket(): Promise<Socket> {
   if (newMessageCb) s.on('message:new', newMessageCb);
   if (reconnectCb)  s.on('connect', reconnectCb);
 
+  s.on('connect', () => setOffline(false));
+  // Socket coupé : le réseau, ou lui seul ? Une requête tranche
+  s.on('disconnect', () => { api.ping().catch(() => {}); });
+
   // Handler permanent : 'connect_error' est réémis à CHAQUE tentative de
   // reconnexion, pas seulement à la première. Seule une erreur
   // d'authentification justifie de démolir le socket — un jeton refusé ne
@@ -51,6 +57,7 @@ export async function connectSocket(): Promise<Socket> {
       s.removeAllListeners();
       s.disconnect();
       if (socket === s) socket = null;
+      authRejectedCb?.();
       return;
     }
     console.warn('[Socket] Connexion échouée, nouvelle tentative :', err.message);
@@ -73,10 +80,17 @@ export async function connectSocket(): Promise<Socket> {
   });
 }
 
-// authContext distingue ces deux cas : jeton refusé → session effacée,
-// erreur réseau → session conservée, l'app continue sans temps réel.
+// Jeton refusé → session effacée (onAuthRejected). Erreur réseau → session
+// conservée, l'app continue sans temps réel.
 function isAuthError(err: Error): boolean {
   return err.message === 'Invalid token' || err.message === 'Authentication required';
+}
+
+let authRejectedCb: (() => void) | null = null;
+
+/** Jeton refusé par le serveur, au démarrage ou à n'importe quelle reconnexion. */
+export function onAuthRejected(callback: () => void) {
+  authRejectedCb = callback;
 }
 
 export function getSocket(): Socket | null {

@@ -267,3 +267,30 @@ describe('retour au premier plan', () => {
     expect(m.io.__lastSocket().connectCalls).toBe(0);
   });
 });
+
+describe('jeton refusé et coupures', () => {
+  const realFetch = global.fetch;
+  afterEach(() => { global.fetch = realFetch; });
+
+  it('jeton refusé à une reconnexion : l\'app en est prévenue ; erreur réseau : non', async () => {
+    const m = await connected();
+    let rejected = 0;
+    m.socket.onAuthRejected(() => { rejected++; });
+    const s = m.io.__lastSocket();
+    s.__failWith('websocket error');
+    s.__failWith('Server error');
+    expect(rejected).toBe(0);
+    s.__failWith('Invalid token');
+    expect(rejected).toBe(1);
+  });
+
+  it('socket coupé : une requête vérifie si le serveur répond encore', async () => {
+    const m = await connected();
+    const urls: string[] = [];
+    global.fetch = (async (url: string) => { urls.push(url); return new Response('{"status":"ok"}'); }) as any;
+    m.io.__lastSocket().__fire('disconnect', 'transport close');
+    await flush();
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toMatch(/\/health$/);
+  });
+});

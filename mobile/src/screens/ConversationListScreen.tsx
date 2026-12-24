@@ -17,9 +17,11 @@ import { refreshSync } from '../services/phonebook';
 import { getPrefs, setPrefs, type Prefs } from '../services/prefs';
 import { shortDate } from '../services/dates';
 import { toE164 } from '../services/phone';
+import { cacheConversations, getCachedConversations } from '../services/conversationCache';
 import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
 import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
 import { Stars } from '../components/Stars';
+import { OfflineBanner } from '../components/OfflineBanner';
 
 interface Conversation {
   conversation_id: string;
@@ -70,16 +72,21 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
       const { conversations } = await api.contacts.conversations();
       setConversations(await withoutEmptyDeleted(conversations));
       setOffline(false);
+      cacheConversations(user!.id, conversations).catch(() => {});
     } catch (err: any) {
       console.warn('Failed to load conversations', err.message);
       setOffline(isTransient(err));
       throw err;
     }
-  }, []);
+  }, [user!.id]);
 
   useEffect(() => {
     const catchUp = createCatchUp(loadConversations, isTransient);
     catchUpRef.current = catchUp;
+    // La dernière liste connue d'abord : l'app s'ouvre aussi sans réseau
+    getCachedConversations<Conversation>(user!.id)
+      .then(withoutEmptyDeleted)
+      .then(cached => setConversations(prev => (prev.length ? prev : cached)));
     catchUp.request();
     // Refresh the list on a new message, and whenever the socket or the app
     // comes back: what arrived meanwhile was never delivered live
@@ -238,6 +245,8 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
       </View>
 
       {/* Add contact by phone */}
+      <OfflineBanner text="Pas de connexion. Vos conversations se mettront à jour à son retour." />
+
       <View style={styles.searchBar}>
         <TextInput
           style={styles.searchInput}

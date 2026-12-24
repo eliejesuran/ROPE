@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { API_URL as BASE_URL } from './config';
+import { setOffline } from './connection';
 
 async function getToken(): Promise<string | null> {
   return SecureStore.getItemAsync('auth_token');
@@ -11,7 +12,8 @@ async function getToken(): Promise<string | null> {
  * (403, 404…) ne l'est pas : réessayer ne servirait à rien.
  */
 export class ApiError extends Error {
-  constructor(message: string, readonly transient: boolean) {
+  /** `status` : réponse HTTP du serveur, absente s'il n'a pas répondu. */
+  constructor(message: string, readonly transient: boolean, readonly status?: number) {
     super(message);
     this.name = 'ApiError';
   }
@@ -24,10 +26,12 @@ export function isTransient(err: unknown): boolean {
 const OFFLINE     = 'Pas de connexion. Vérifiez votre réseau, puis réessayez.';
 const UNAVAILABLE = 'Le serveur ne répond pas. Réessayez dans un instant.';
 
-// Une lecture lancée juste avant le retour du réseau peut rester pendue une
-// minute (délai d'iOS). Seules les lectures sont coupées : abandonner un envoi
-// ne dirait pas si le serveur l'a reçu.
-const READ_TIMEOUT_MS = 15000;
+// Une requête lancée juste avant une coupure peut rester pendue une minute sur
+// iOS, sans fin sur Android. Couper une écriture ne dit pas si le serveur l'a
+// reçue, comme toute réponse perdue : elles supportent d'être refaites (message :
+// clientId ; session : ensureSession).
+const READ_TIMEOUT_MS  = 15000;
+const WRITE_TIMEOUT_MS = 20000;
 
 async function request<T>(
   path: string,
@@ -36,15 +40,15 @@ async function request<T>(
   const token = await getToken();
 
   const isRead  = !options.method || options.method === 'GET';
-  const abort   = isRead ? new AbortController() : null;
-  const timeout = abort ? setTimeout(() => abort.abort(), READ_TIMEOUT_MS) : undefined;
+  const abort   = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), isRead ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS);
 
   try {
     let res: Response;
     try {
       res = await fetch(`${BASE_URL}${path}`, {
         ...options,
-        ...(abort ? { signal: abort.signal } : {}),
+        signal: abort.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -52,6 +56,7 @@ async function request<T>(
         },
       });
     } catch {
+      setOffline(true);
       throw new ApiError(OFFLINE, true);
     }
 
@@ -60,10 +65,12 @@ async function request<T>(
       data = await res.json();
     } catch {
       // Réponse coupée en route, ou page d'erreur du proxy (backend arrêté)
-      throw new ApiError(UNAVAILABLE, true);
+      setOffline(true);
+      throw new ApiError(UNAVAILABLE, true, res.status);
     }
+    setOffline(false);
     if (!res.ok) {
-      throw new ApiError(data.error || 'Request failed', res.status >= 500 || res.status === 429);
+      throw new ApiError(data.error || 'Request failed', res.status >= 500 || res.status === 429, res.status);
     }
     return data;
   } finally {
@@ -74,6 +81,9 @@ async function request<T>(
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 export const api = {
+  /** Le serveur répond-il ? Met à jour l'état de la connexion (connection.ts). */
+  ping: () => request<{ status: string }>('/health'),
+
   auth: {
     requestOtp: (phone: string) =>
       request<{ success: boolean; devCode?: string }>('/api/auth/request-otp', {
@@ -111,10 +121,11 @@ export const api = {
         `/api/messages/${conversationId}${before ? `?before=${before}` : ''}`
       ),
 
-    send: (conversationId: string, ciphertext: string, iv: string, ratchetHeader?: string, expiresIn?: number | null) =>
+    /** `clientId` : identifiant d'envoi. Renvoyé après une réponse perdue, il évite le doublon. */
+    send: (conversationId: string, ciphertext: string, iv: string, ratchetHeader?: string, expiresIn?: number | null, clientId?: string) =>
       request<{ id: string; sentAt: string; expiresAt: string | null }>('/api/messages', {
         method: 'POST',
-        body: JSON.stringify({ conversationId, ciphertext, iv, ratchetHeader, expiresIn: expiresIn ?? undefined }),
+        body: JSON.stringify({ conversationId, ciphertext, iv, ratchetHeader, expiresIn: expiresIn ?? undefined, clientId }),
       }),
   },
 

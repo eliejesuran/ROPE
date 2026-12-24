@@ -47,6 +47,13 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 - Suppression de compte → `wipeAllCryptoState()` (IK, SPK, OPKs, états DR via le registre `conv_registry`) + `wipeMessageStore()` (RGPD).
 - `expo-notifications` réaligné `^56.0.17` → `~0.32.17` (version SDK 54 — l'ancienne cassait les types et risquait des erreurs natives dans Expo Go).
 
+## File d'envoi (`outbox.ts`)
+
+- Un message écrit est gardé dans un fichier chiffré (`secureFiles`) jusqu'à la confirmation du serveur, puis rangé dans `messageStore`. Effacé avec le compte, ou si un autre compte se connecte.
+- Il est chiffré **au moment de partir**, puis renvoyé tel quel : une clé Double Ratchet sert une fois. Il n'est rechiffré que si la session a été reconstruite entre-temps (l'`ekPub` a changé).
+- `client_id` : UUID tiré par l'app, unique par expéditeur. Le serveur reconnaît un renvoi et rend la première réponse, sans seconde notification. Il n'est rendu qu'à l'expéditeur.
+- Identité du contact changée depuis l'écriture : le message n'est pas envoyé tout seul, l'utilisateur décide. L'alerte 🔑 est gardée jusqu'à son affichage, même si le changement est découvert conversation fermée.
+
 ## Protocole de reset de session (fix complet du bug 8 — modèle Signal)
 
 Un ratchet est par nature fragile à la désynchronisation : si un participant réinstalle l'app (nouvelle IK, nouveau ratchet), l'autre ne pourra plus jamais s'engrener dessus. Le reset fonctionne par **épinglage d'identité** (TOFU — *trust on first use*) :

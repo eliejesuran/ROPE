@@ -39,10 +39,11 @@ export function mergePage<T extends ListMessage>(prev: T[], page: T[]): T[] {
   ].sort(byDate);
 }
 
-/** Ajoute un message reçu en direct, ou remplace sa version en erreur. */
+/** Ajoute un message reçu ou confirmé en direct, ou remplace sa version en erreur. */
 export function upsertMessage<T extends ListMessage>(prev: T[], incoming: T): T[] {
   const i = prev.findIndex(m => m.id === incoming.id);
-  if (i === -1) return [...prev, incoming];
+  // À sa date : un envoi confirmé après une coupure peut arriver après sa réponse
+  if (i === -1) return [...prev, incoming].sort(byDate);
   const chosen = pick(prev[i], incoming);
   if (chosen === prev[i]) return prev;
   const next = prev.slice();

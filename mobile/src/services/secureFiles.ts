@@ -86,8 +86,16 @@ export async function deleteJSON(name: string): Promise<void> {
   await FileSystem.deleteAsync(pathFor(name), { idempotent: true }).catch(() => {});
 }
 
+// Un module qui garde en mémoire une copie d'un fichier l'oublie avec lui
+const wipeListeners: Array<() => void> = [];
+
+export function onWipe(listener: () => void): void {
+  wipeListeners.push(listener);
+}
+
 /** Erases every stored file + the encryption key (account deletion). */
 export async function wipeSecureFiles(): Promise<void> {
+  for (const l of wipeListeners) l();
   await FileSystem.deleteAsync(DIR, { idempotent: true }).catch(() => {});
   await SecureStore.deleteItemAsync('securefiles_key');
   // Sans cet oubli, la clé effacée resterait mémoïsée et les écritures

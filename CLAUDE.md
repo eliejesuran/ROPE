@@ -21,12 +21,12 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 ```bash
 docker compose up -d && curl http://localhost:3000/health      # backend local, OTP 123456
 cd mobile && npx expo start --dev-client                       # adresse du backend déduite de Metro, port 3000
-cd backend && npm test                                         # 219 tests, ~50 s. ⚠ vide la base locale
-cd mobile && npx jest && npx tsc --noEmit                      # 316 tests + types
+cd backend && npm test                                         # 228 tests, ~50 s. ⚠ vide la base locale
+cd mobile && npx jest && npx tsc --noEmit                      # 354 tests + types
 cd mobile && npx expo-doctor                                   # après tout changement de dépendance
 ```
 
-- Lancer les quatre vérifications en parallèle, dans un seul appel. Les tests backend partagent une base : ne pas les découper entre eux (`*.unit.test.js` à part, sans base).
+- Lancer les quatre vérifications en parallèle, dans un seul appel. Tests backend plus rapides (20 s) et sans vider la base locale : répartir les fichiers sur des bases à part, `TEST_DB=rope_test_1 TEST_REDIS_DB=1 npx jest --runInBand --forceExit <fichiers>` (`docker exec rope_postgres createdb -U rope_user rope_test_1` la première fois). Deux lots ne partagent jamais une base ; `*.unit.test.js` n'en ont pas besoin.
 - Contact de test qui répond tout seul : `ROPE_BOT=1 npx jest src/__tests__/devBot.test.ts --testTimeout=99999999` (compte `+32499000099`, options en tête du fichier). Bout en bout réel : `ROPE_LIVE=1 npx jest src/__tests__/live.test.ts`.
 - `Cannot find module` côté backend après un `npm install` : `docker compose rm -sf backend && docker compose up -d backend` (volume anonyme `/app/node_modules`).
 - `EXPO_PUBLIC_API_URL` dans `mobile/.env` : seulement pour un backend distant, puis `expo start --clear`.
@@ -39,7 +39,8 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - Le serveur ne voit jamais de texte, de clé privée ni de numéro en clair. Journaux : UUID seulement.
 - Une clé Double Ratchet sert **une fois**. Déchiffrer à la réception, écrire dans `messageStore`, ne jamais redéchiffrer. Jamais de `drDecrypt` sur ses propres messages.
 - `drEncrypt`/`drDecrypt` passent par le verrou par conversation (`withDRLock`).
-- Toute nouvelle donnée locale : fichier chiffré (`secureFiles`), et effacée par `wipeAllCryptoState()`.
+- Un message part par `outbox.add`, jamais par `api.messages.send` : c'est la file qui chiffre, renvoie et évite les doublons (`client_id`).
+- Toute nouvelle donnée locale : fichier chiffré (`secureFiles`), et effacée par `wipeAllCryptoState()` (copie en mémoire : `onWipe`).
 - SecureStore est limité à 2 048 octets par valeur.
 
 **Production**
@@ -70,10 +71,10 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `__tests__/bugsConnus.test.js` : bugs ouverts, écrits en `test.failing` (rouge = corrigé, passer en `test`)
 
 **Mobile (`mobile/`)** : `App.tsx` (écrans `conversations | profile | chat`, question du nom)
-- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `ProfileScreen` · `src/components/` : `Sheet`, `Stars`, `useKeyboardOpen`
-- Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `composer.ts` (retour de l'autocorrection), `socket.ts`
+- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `ProfileScreen` · `src/components/` : `Sheet`, `Stars`, `OfflineBanner`, `useKeyboardOpen`
+- Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `outbox.ts` (file d'envoi, renvois), `connection.ts` (en ligne ou non), `composer.ts` (correction automatique à l'envoi), `socket.ts`
 - Contacts : `contact.ts` (nom affiché : surnom > carnet > profil > numéro), `contactBook.ts` (surnoms, carnet), `phonebook.ts` (synchronisation), `phone.ts` (format E.164), `affinity.ts` (étoiles)
-- Socle : `api.ts`, `authContext.tsx`, `config.ts`, `secureFiles.ts`, `prefs.ts`, `theme.ts`, `dates.ts`, `legal.ts`, `dataExport.ts`
+- Socle : `api.ts`, `authContext.tsx`, `config.ts`, `secureFiles.ts`, `prefs.ts`, `theme.ts`, `dates.ts`, `legal.ts`, `dataExport.ts`, `conversationCache.ts` (liste hors ligne)
 
 **Étoiles** (`affinity.ts`) : calcul local. Chaque message pèse moitié moins tous les 30 jours, 20 par jour et par sens au plus. Score = 2 × le plus petit des deux sens + 0,25 × l'écart : un échange compte plus qu'un monologue. 1 à 5 étoiles sur une échelle logarithmique, par rapport au contact le plus proche.
 
@@ -82,18 +83,17 @@ cd mobile && npx expo-doctor                                   # après tout cha
 | Priorité | Bug | Piste |
 |---|---|---|
 | 🔴 1 | Toucher une notification ouvre l'app, pas la conversation | Écouter `addNotificationResponseReceivedListener` ; `data.conversationId` est déjà envoyé |
-| 🔴 2 | Session perdue après 30 jours : jeton jamais renouvelé, et refus (401) géré seulement au démarrage | Appeler `/api/auth/refresh` au lancement ; un 401 en cours de route ramène à la connexion |
+| 🔴 2 | Déconnexion après 30 jours : jeton jamais renouvelé (son refus ramène à la connexion, à tout moment) | Appeler `/api/auth/refresh` au lancement |
 | 🟠 3 | `/contacts/find` sans quota par compte : on peut tester des numéros en série, et chaque essai crée une conversation chez l'autre | Même quota Redis que `/match` ; créer la conversation au premier message |
-| 🟠 4 | Message de plus de 7 500 caractères environ : refusé, erreur incompréhensible | Limite et compteur dans le champ ; limite JSON relevée pour cette route |
-| 🟠 5 | Un inconnu peut vider les clés à usage unique d'un compte (`bugsConnus`) | Exiger une conversation, limiter par paire |
-| 🟠 6 | Erreurs du serveur affichées en anglais (code, limites) | Codes d'erreur traduits dans l'app |
-| 🟠 7 | Connexion : `0470…` refusé, il faut `+32…` | `toE164` avec le pays du téléphone |
-| 🟡 8 | Android : clavier et marges jamais vérifiés sur un appareil | Essai avec un APK `preview` |
-| 🟡 9 | Entrées mal formées : erreur 500 au lieu de 400 (9 cas dans `bugsConnus`) | Valider UUID, dates et entiers |
-| 🟡 10 | Étoiles à jour seulement après ouverture de la conversation | Compter aussi à la réception |
-| ⚪ 11 | Pagination : deux messages à la même milliseconde, un peut manquer | Curseur `(sent_at, id)` |
-| ⚪ 12 | Écran de démarrage blanc en mode nuit | Variante sombre dans `app.json` |
-| ⚪ 13 | `conversations` renvoie un texte chiffré inutile ; dépendances mobiles inutilisées (ngrok, navigation, presse-papiers, gesture-handler, screens) ; cas OTP périmé dans `bugsConnus` | Nettoyage |
+| 🟠 4 | Un inconnu peut vider les clés à usage unique d'un compte (`bugsConnus`) | Exiger une conversation, limiter par paire |
+| 🟠 5 | Erreurs du serveur affichées en anglais (code, limites) | Codes d'erreur traduits dans l'app |
+| 🟠 6 | Connexion : `0470…` refusé, il faut `+32…` | `toE164` avec le pays du téléphone |
+| 🟡 7 | Android : clavier et marges jamais vérifiés sur un appareil | Essai avec un APK `preview` |
+| 🟡 8 | Entrées mal formées : erreur 500 au lieu de 400 (9 cas dans `bugsConnus`) | Valider UUID, dates et entiers |
+| 🟡 9 | Étoiles à jour seulement après ouverture de la conversation | Compter aussi à la réception |
+| ⚪ 10 | Pagination : deux messages à la même milliseconde, un peut manquer | Curseur `(sent_at, id)` |
+| ⚪ 11 | Écran de démarrage blanc en mode nuit | Variante sombre dans `app.json` |
+| ⚪ 12 | `conversations` renvoie un texte chiffré inutile ; dépendances mobiles inutilisées (ngrok, navigation, presse-papiers, gesture-handler, screens) ; cas OTP périmé dans `bugsConnus` | Nettoyage |
 
 ## À faire : fonctionnalités
 
@@ -102,22 +102,21 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | Priorité | Fonctionnalité | Taille | Pourquoi, et points à trancher |
 |---|---|---|---|
 | **1. Avant l'ouverture** | | | |
-| 1 | Envoi différé hors ligne | M | Écrire sans réseau est refusé aujourd'hui. File locale chiffrée, identifiant d'envoi pour éviter les doublons |
-| 2 | Messages non lus : compteur et pastille | M | Impossible de voir qui a écrit |
-| 3 | État du message : envoyé, reçu | S | Le doute sur l'envoi est le premier reproche fait à une messagerie |
-| 4 | Dates entre les messages, copier un message | S | Attendu partout |
+| 1 | Messages non lus : compteur et pastille | M | Impossible de voir qui a écrit |
+| 2 | État du message : reçu, lu | S | « En attente » et « Non envoyé » existent (`outbox`) ; manque ce qui se passe chez le contact |
+| 3 | Dates entre les messages, copier un message | S | Attendu partout |
 | **2. Juste après** | | | |
-| 5 | **Avis vocal à l'équipe de développement** | M | Voir ci-dessous |
-| 6 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
-| 7 | Verrouillage Face ID, aperçu masqué dans le sélecteur d'apps | S | Cohérent avec la promesse de confidentialité |
-| 8 | Messages vocaux entre contacts | M | Réutilise l'enregistreur du n° 5, mais chiffré de bout en bout |
-| 9 | Photos et fichiers chiffrés | L | UpCloud Object Storage (UE) ; clé par fichier |
-| 10 | Recherche dans ses messages | S | Locale : le serveur ne peut pas la faire |
-| 11 | Couper le son d'une conversation ; accusés de lecture désactivables | S | |
+| 4 | **Avis vocal à l'équipe de développement** | M | Voir ci-dessous |
+| 5 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
+| 6 | Verrouillage Face ID, aperçu masqué dans le sélecteur d'apps | S | Cohérent avec la promesse de confidentialité |
+| 7 | Messages vocaux entre contacts | M | Réutilise l'enregistreur du n° 4, mais chiffré de bout en bout |
+| 8 | Photos et fichiers chiffrés | L | UpCloud Object Storage (UE) ; clé par fichier |
+| 9 | Recherche dans ses messages | S | Locale : le serveur ne peut pas la faire |
+| 10 | Couper le son d'une conversation ; accusés de lecture désactivables | S | |
 | **3. Plus tard** | | | |
-| 12 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)` |
-| 13 | Groupes | L | Chiffrement de groupe à choisir |
-| 14 | App en néerlandais et en anglais | M | |
-| 15 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
+| 11 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)` |
+| 12 | Groupes | L | Chiffrement de groupe à choisir |
+| 13 | App en néerlandais et en anglais | M | |
+| 14 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
 
-**Avis vocal (n° 5), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. À prévoir : `expo-audio` (nouveau build), politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.
+**Avis vocal (n° 4), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. À prévoir : `expo-audio` (nouveau build), politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.

@@ -182,3 +182,59 @@ describe('redémarrage et hors ligne', () => {
     expect(await alice.crypto.getConversationKey(CONV)).toBeNull();
   });
 });
+
+describe('ouverture partagée par l\'écran et la file d\'envoi (openSession)', () => {
+  const offline = () => Object.assign(new Error('Pas de connexion'), { transient: true });
+  const apiFor = (calls: string[] = []) => ({
+    ...keysApiFor(server, ALICE),
+    getIdentity: async (id: string) => { calls.push('identity'); return server.getIdentity(id); },
+  });
+  const down = { ...keysApiFor(server!, ALICE), getIdentity: async () => { throw offline(); },
+    getX3DHInit: async () => { throw offline(); } } as any;
+
+  beforeEach(async () => { await alice.crypto.getOrCreateDeviceKeypair(); });
+
+  it('deux ouvertures simultanées n\'en font qu\'une', async () => {
+    const calls: string[] = [];
+    const keys = apiFor(calls);
+    await Promise.all([1, 2, 3].map(() => alice.session.openSession(CONV, ALICE, BOB, keys)));
+    expect(calls).toHaveLength(1);
+    expect(await alice.crypto.drCanSend(CONV)).toBe(true);
+  });
+
+  it('vérifiée il y a peu : pas de requête, sauf demande expresse ou session effacée', async () => {
+    const calls: string[] = [];
+    const keys = apiFor(calls);
+    await alice.session.openSession(CONV, ALICE, BOB, keys);
+    await alice.session.openSession(CONV, ALICE, BOB, keys, 60000);
+    expect(calls).toHaveLength(1);
+    await alice.session.openSession(CONV, ALICE, BOB, keys);
+    expect(calls).toHaveLength(2);
+    await alice.crypto.wipeConversationCrypto(CONV);
+    await alice.session.openSession(CONV, ALICE, BOB, keys, 60000);
+    expect(calls).toHaveLength(3);
+    expect(await alice.crypto.drCanSend(CONV)).toBe(true);
+  });
+
+  it('hors ligne : session en place gardée ; sans session, erreur à retenter', async () => {
+    await expect(alice.session.openSession(CONV, ALICE, BOB, down)).rejects.toMatchObject({ transient: true });
+    await alice.session.openSession(CONV, ALICE, BOB, apiFor());
+    const before = await alice.crypto.getSessionRole(CONV);
+    await alice.session.openSession(CONV, ALICE, BOB, down);
+    expect(await alice.crypto.getSessionRole(CONV)).toEqual(before);
+  });
+
+  it('identité changée : session refaite, alerte gardée jusqu\'à ce qu\'elle soit vue', async () => {
+    await alice.session.openSession(CONV, ALICE, BOB, apiFor());
+    expect(await alice.session.hasIdentityAlert(CONV)).toBe(false);
+    const before = await alice.crypto.getKnownPeerIk(CONV);
+    const newBob = createDevice('bob-reinstalle');
+    await server.uploadBundle(newBob, BOB, 5);
+    await alice.session.openSession(CONV, ALICE, BOB, apiFor());
+    expect(await alice.crypto.getKnownPeerIk(CONV)).not.toBe(before);
+    const restarted = restartDevice(alice);
+    expect(await restarted.session.hasIdentityAlert(CONV)).toBe(true);
+    await restarted.session.setIdentityAlert(CONV, false);
+    expect(await restarted.session.hasIdentityAlert(CONV)).toBe(false);
+  });
+});

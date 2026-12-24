@@ -9,6 +9,9 @@
  *
  * L'historique déchiffré (messageStore) n'est jamais touché.
  */
+import * as SecureStore from 'expo-secure-store';
+import { isTransient } from './api';
+import { getJSON, setJSON } from './secureFiles';
 import {
   prepareX3DHInitiator,
   x3dhResponder,
@@ -18,6 +21,8 @@ import {
   wipeConversationCrypto,
   withConversationLock,
   isMissingLocalKeyError,
+  getKnownPeerIk,
+  setKnownPeerIk,
 } from './crypto';
 
 export interface X3DHInitRecord {
@@ -40,6 +45,11 @@ export interface KeysApi {
     data: { ikPub: string; ekPub: string; opkId: number | null; spkId: number | null },
   ): Promise<unknown>;
   deleteX3DHInit(convId: string): Promise<unknown>;
+}
+
+/** Avec l'identité du contact, pour repérer un changement de téléphone. */
+export interface SessionApi extends KeysApi {
+  getIdentity(userId: string): Promise<{ ikPub: string }>;
 }
 
 const MAX_ATTEMPTS = 3;
@@ -138,4 +148,82 @@ async function establish(
 
   await prepared.commit();
   return 'initiator';
+}
+
+// ── Ouverture : identité du contact, puis session ───────────────────────────
+// Partagée par l'écran de conversation et la file d'envoi (outbox.ts).
+
+const opening     = new Map<string, Promise<void>>();   // une seule à la fois par conversation
+const confirmedAt = new Map<string, number>();          // dernière confirmation par le serveur
+
+/**
+ * Vérifie l'identité du contact et garantit une session utilisable. Hors ligne,
+ * une session locale complète suffit ; sinon, lève l'erreur réseau.
+ *
+ * @param maxAgeMs une session confirmée depuis moins longtemps n'est pas revérifiée
+ */
+export function openSession(
+  convId: string, selfId: string, peerId: string, keys: SessionApi, maxAgeMs = 0,
+): Promise<void> {
+  let run = opening.get(convId);
+  if (!run) {
+    run = open(convId, selfId, peerId, keys, maxAgeMs).finally(() => opening.delete(convId));
+    opening.set(convId, run);
+  }
+  return run;
+}
+
+async function open(
+  convId: string, selfId: string, peerId: string, keys: SessionApi, maxAgeMs: number,
+): Promise<void> {
+  const complete = await hasCompleteLocalSession(convId);
+  if (complete && Date.now() - (confirmedAt.get(convId) ?? 0) < maxAgeMs) return;
+
+  // Une identité changée (réinstallation, autre téléphone) ne se resynchronise
+  // jamais : la session est démontée et refaite. L'historique reste.
+  try {
+    const { ikPub: peerIk } = await keys.getIdentity(peerId);
+    const known = await getKnownPeerIk(convId);
+    if (known && known !== peerIk) {
+      console.warn('[X3DH] Peer identity changed — resetting session');
+      await setIdentityAlert(convId, true);   // d'abord : l'alerte ne doit pas se perdre
+      await wipeConversationCrypto(convId);
+    } else if (!known && (await hasDRState(convId))) {
+      await setKnownPeerIk(convId, peerIk);   // session d'avant l'épinglage : confiance au premier usage
+    }
+  } catch (err) {
+    if (isTransient(err)) {
+      if (complete) return;   // hors ligne : inutile d'attendre une seconde requête
+      throw err;
+    }
+    // Contact sans clés publiées : ensureSession tranche
+  }
+
+  let reached = false;
+  const myIkPub = (await SecureStore.getItemAsync('ik_pub'))!;
+  await ensureSession(convId, selfId, peerId, myIkPub, {
+    ...keys,
+    getX3DHInit: async id => {
+      const init = await keys.getX3DHInit(id);
+      reached = true;
+      return init;
+    },
+  });
+  if (reached) confirmedAt.set(convId, Date.now());
+}
+
+// Le changement peut être découvert par la file d'envoi, conversation fermée :
+// l'alerte est gardée jusqu'à ce qu'elle ait été affichée.
+const ALERTS_FILE = 'identity_alerts';
+
+export async function hasIdentityAlert(convId: string): Promise<boolean> {
+  return (await getJSON<Record<string, true>>(ALERTS_FILE))?.[convId] === true;
+}
+
+export async function setIdentityAlert(convId: string, on: boolean): Promise<void> {
+  const alerts = (await getJSON<Record<string, true>>(ALERTS_FILE)) ?? {};
+  if (on === (alerts[convId] === true)) return;
+  if (on) alerts[convId] = true;
+  else delete alerts[convId];
+  await setJSON(ALERTS_FILE, alerts);
 }

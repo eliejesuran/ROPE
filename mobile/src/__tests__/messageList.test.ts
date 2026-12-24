@@ -35,6 +35,12 @@ describe('upsertMessage', () => {
     expect(upsertMessage([], ok('a', '2026-01-01T10:00:00Z', 'x'))).toHaveLength(1);
   });
 
+  it('un envoi confirmé après une coupure se range avant sa réponse', () => {
+    const prev = [ok('reponse', '2026-01-01T10:00:05Z', 'Bien reçu')];
+    const next = upsertMessage(prev, ok('moi', '2026-01-01T10:00:00Z', 'Coucou'));
+    expect(next.map(m => m.id)).toEqual(['moi', 'reponse']);
+  });
+
   it('remplace une erreur par la version lisible arrivée en direct', () => {
     const next = upsertMessage([err('a', '2026-01-01T10:00:00Z')], ok('a', '2026-01-01T10:00:00Z', 'Coucou'));
     expect(next[0].plaintext).toBe('Coucou');

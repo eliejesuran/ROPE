@@ -38,7 +38,7 @@ Test :
 1. iPhone B, conversation ouverte → mode avion
 2. iPhone A envoie 3 messages
 3. iPhone B : couper le mode avion → les 3 messages arrivent en quelques secondes, dans l'ordre, sans rien toucher
-4. Écrire **depuis** l'iPhone en mode avion n'est pas mis en file d'attente : alerte « Message non envoyé », le texte reste dans le champ
+4. **Écrire** depuis l'iPhone B en mode avion → bandeau « Pas de connexion », bulles marquées 🕓. Fermer l'app, couper le mode avion, rouvrir : les messages partent seuls, dans l'ordre, une seule fois chacun
 
 ## Suppression de compte, vue du contact
 1. A et B échangent quelques messages → B supprime son compte
@@ -58,5 +58,5 @@ Test :
 4. **Refus de l'accès** : iOS → Réglages → ROPE → Contacts désactivé → l'app l'explique, sans planter
 5. **Étoiles et tri** : échanger des messages dans les deux sens → les étoiles jaunes apparaissent (1 à 5) au retour sur la liste. « ★ Proches » trie par étoiles, « Récents » par date
 6. **Jour et nuit** : changer l'apparence du téléphone, app ouverte → les couleurs suivent aussitôt
-7. **Champ de saisie** : taper un mot mal orthographié et envoyer sans espace → le champ est vide (la correction automatique ne le remplit plus)
+7. **Champ de saisie** : taper un mot mal orthographié et envoyer sans espace, pendant qu'iOS propose la correction → le mot corrigé part, une seule fois, et le champ est vide. Le message envoyé est entièrement visible, clavier ouvert ou fermé
 8. **Clavier** : ouvrir le clavier dans une conversation pleine → le dernier message reste visible

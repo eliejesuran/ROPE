@@ -1,5 +1,6 @@
 /** Client HTTP : distinguer une panne passagère (à retenter) d'un refus du serveur. */
 import { api, isTransient } from '../services/api';
+import { isOffline, onConnectionChange, setOffline } from '../services/connection';
 
 const realFetch = global.fetch;
 afterEach(() => { global.fetch = realFetch; jest.useRealTimers(); });
@@ -54,9 +55,46 @@ describe('requête pendue (réseau à moitié revenu)', () => {
     expect(isTransient(await result)).toBe(true);
   });
 
-  it('un envoi n\'est jamais abandonné : le serveur l\'a peut-être reçu', async () => {
-    api.messages.send('c1', 'ct', 'iv').catch(() => {});
-    await jest.advanceTimersByTimeAsync(60000);
-    expect(signals).toEqual([undefined]);
+  it('un envoi est abandonné après 20 s, et à refaire avec le même identifiant', async () => {
+    const result = failure(api.messages.send('c1', 'ct', 'iv', undefined, null, 'id-1'));
+    await jest.advanceTimersByTimeAsync(19000);
+    expect(signals[0]!.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(isTransient(await result)).toBe(true);
   });
+});
+
+describe('état de la connexion', () => {
+  const get = () => api.messages.get('c1').catch(() => {});
+
+  it('coupé sans réponse, rétabli par n\'importe quelle réponse du serveur, même un refus', async () => {
+    setOffline(false);
+    const changes: boolean[] = [];
+    const off = onConnectionChange(o => changes.push(o));
+    global.fetch = (async () => { throw new TypeError('Network request failed'); }) as any;
+    await get();
+    await get();
+    expect(isOffline()).toBe(true);
+    respond(403, '{"error":"motif"}');
+    await get();
+    expect(isOffline()).toBe(false);
+    respond(502, '');
+    await get();
+    expect(changes).toEqual([true, false, true]);   // un signal par changement
+    off();
+    respond(200, '{}');
+    await get();
+    expect(changes).toHaveLength(3);
+  });
+});
+
+it('le statut HTTP accompagne l\'erreur, et l\'identifiant d\'envoi le message', async () => {
+  let sent: any;
+  global.fetch = (async (_: string, opts: any) => {
+    sent = JSON.parse(opts.body);
+    return new Response('{"error":"motif"}', { status: 413 });
+  }) as any;
+  const err = await failure(api.messages.send('c1', 'ct', 'iv', '{}', null, 'id-1'));
+  expect(err.status).toBe(413);
+  expect(sent.clientId).toBe('id-1');
 });

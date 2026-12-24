@@ -3,18 +3,19 @@ import {
   View, Text, FlatList, TextInput, TouchableOpacity,
   KeyboardAvoidingView, Platform, Alert,
   ActivityIndicator, AppState, Keyboard, ScrollView,
+  type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as SecureStore from 'expo-secure-store';
 import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
 import {
   decryptMessage,
-  hasDRState, drCanSend, drEncrypt, drDecrypt,
-  getKnownPeerIk, setKnownPeerIk, wipeConversationCrypto,
+  drCanSend, drDecrypt, wipeConversationCrypto,
   type DRHeader,
 } from '../services/crypto';
-import { ensureSession } from '../services/session';
+import { openSession, hasIdentityAlert, setIdentityAlert } from '../services/session';
+import { onConnectionChange } from '../services/connection';
+import { outbox, type Outgoing } from '../services/outbox';
 import { mergePage, upsertMessage, sameList } from '../services/messageList';
 import {
   getPlaintext, setPlaintext, getHistory, rememberMeta, deleteConversationStore,
@@ -25,6 +26,7 @@ import { getContactBook, setNickname, type ContactBook } from '../services/conta
 import { createEchoGuard } from '../services/composer';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 import { Sheet, SheetAction } from '../components/Sheet';
+import { OfflineBanner } from '../components/OfflineBanner';
 import { useKeyboardOpen } from '../components/useKeyboardOpen';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
@@ -35,8 +37,12 @@ const TTL_OPTIONS: Array<{ label: string; value: number | null }> = [
   { label: '7j', value: 604800 },
 ];
 
+// Le serveur accepte 64 ko par message chiffré : 10 000 caractères y tiennent toujours
+const MAX_LENGTH = 10000;
+
 interface Message {
   id: string;
+  client_id?: string | null;   // identifiant d'envoi, sur mes propres messages
   sender_id: string;
   ciphertext: string;
   iv: string;
@@ -45,7 +51,11 @@ interface Message {
   expires_at?: string | null;
   plaintext?: string;
   error?: boolean;
+  outgoing?: Outgoing;         // pas encore confirmé par le serveur (outbox.ts)
 }
+
+/** Un message garde sa place à l'écran quand le serveur lui donne son identifiant. */
+const rowKey = (m: Message) => m.client_id ?? m.id;
 
 interface Props {
   conversation: {
@@ -61,7 +71,8 @@ interface Props {
   onBack: () => void;
 }
 
-type KeyStatus = 'establishing' | 'ready' | 'error';
+// 'offline' : pas encore de session, et pas de réseau pour l'établir
+type KeyStatus = 'establishing' | 'ready' | 'offline' | 'error';
 
 type ReportReason = 'harassment' | 'spam' | 'illegal' | 'other';
 
@@ -90,7 +101,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const [book, setBook] = useState<ContactBook | null>(initialBook ?? null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
+  const [pending, setPending] = useState<Outgoing[]>([]);   // écrits ici, pas encore confirmés
   const [ttlIndex, setTtlIndex] = useState(0);
   const [keyStatus, setKeyStatus] = useState<KeyStatus>('establishing');
   const [drReady, setDrReady] = useState(false);   // true when CKs exists (can send)
@@ -105,7 +116,9 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const [nickname, setNicknameInput] = useState('');
   const flatListRef = useRef<FlatList>(null);
   const loadingOlder = useRef(false);
-  const suppressAutoScroll = useRef(false);        // pagination prepend must not yank to bottom
+  const atBottom = useRef(true);                   // l'utilisateur n'est pas remonté dans l'historique
+  const dragged = useRef(false);                   // défilement dû au doigt, pas à l'app
+  const lastRow = useRef<string | undefined>(undefined);
   const identityRecheckDone = useRef(false);       // one identity re-check per mount
   const identityRecheckRef = useRef<(() => void) | null>(null);
   const convId = conversation.conversation_id;
@@ -113,10 +126,9 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // déjà déchiffré reste sur ce téléphone, en lecture seule.
   const contactDeleted = conversation.contact_deleted === true;
   const echoGuard = useRef(createEchoGuard()).current;
-  // Envois dont la réponse n'est pas (encore) arrivée, par iv. Si elle s'est
-  // perdue en route, le message est peut-être quand même sur le serveur : on l'y
-  // reconnaît, au lieu de laisser croire à un échec et de le faire renvoyer.
-  const unconfirmed = useRef(new Map<string, string>()).current;
+  // Contenu du champ, à jour tout de suite : l'état React, lui, ne l'est qu'au
+  // rendu suivant, et un double appui enverrait deux fois le même texte
+  const draft = useRef('');
 
   useEffect(() => {
     if (!initialBook) getContactBook().then(setBook);
@@ -133,14 +145,10 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     if (cached !== null) return { ...msg, plaintext: cached };
 
     if (msg.sender_id === user!.id) {
-      const text = unconfirmed.get(msg.iv);
-      if (text !== undefined) {
-        await setPlaintext(convId, msg.id, text, msg.expires_at,
-          { senderId: msg.sender_id, sentAt: msg.sent_at });
-        unconfirmed.delete(msg.iv);
-        setInput(current => (current.trim() === text ? '' : current));
-        return { ...msg, plaintext: text };
-      }
+      // Réponse perdue en route : le message attend encore dans la file d'envoi.
+      // Sinon, sa confirmation a pu arriver pendant qu'on cherchait.
+      const text = await outbox.recognise(msg) ?? await getPlaintext(convId, msg.id);
+      if (text !== null) return { ...msg, plaintext: text };
       return { ...msg, plaintext: '[Envoyé depuis un autre appareil]', error: true };
     }
 
@@ -152,6 +160,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         // After DR decrypt, the responder may now have a sending chain
         const canSend = await drCanSend(convId);
         setDrReady(canSend);
+        if (canSend) outbox.kick();
       } else {
         plaintext = await decryptMessage(msg.ciphertext, msg.iv, convId);
       }
@@ -236,7 +245,6 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         older.push(await decrypt(msg));
       }
       await rememberMeta(convId, raw);
-      suppressAutoScroll.current = true;
       setMessages(prev => {
         const have = new Set(prev.map(m => m.id));
         return [...older.filter(o => !have.has(o.id)), ...prev];
@@ -251,36 +259,22 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // ── Session establishment (X3DH + DR) — includes the reset protocol ───────
   const sessionFailed = useRef(false);   // to retry once the network is back
   const establishSession = useCallback(async () => {
-    // Identity check: if the contact's IK changed (reinstall / new device),
-    // our ratchet can never re-synchronise — tear it down and re-handshake.
-    // The decrypted history (messageStore) is kept.
+    // Session déjà en place : elle sert pendant qu'on la vérifie
+    const usable = await drCanSend(convId);
+    setDrReady(usable);
+    setKeyStatus(usable ? 'ready' : 'establishing');
     try {
-      const { ikPub: peerIk } = await api.keys.getIdentity(conversation.contact_id);
-      const known = await getKnownPeerIk(convId);
-      if (known && known !== peerIk) {
-        console.warn('[X3DH] Peer identity changed — resetting session');
-        await wipeConversationCrypto(convId);
-        setIdentityChanged(true);
-      } else if (!known && (await hasDRState(convId))) {
-        // Session predates identity pinning — trust on first use
-        await setKnownPeerIk(convId, peerIk);
-      }
-    } catch { /* offline or contact has no bundle yet — keep local state */ }
-
-    // Session réconciliée avec ce que le serveur détient (services/session.ts) :
-    // une session locale non confirmée par le serveur est reconstruite.
-    setKeyStatus('establishing');
-    try {
-      const myIkPub = (await SecureStore.getItemAsync('ik_pub'))!;
-      await ensureSession(convId, user!.id, conversation.contact_id, myIkPub, api.keys);
+      await openSession(convId, user!.id, conversation.contact_id, api.keys);
       setDrReady(await drCanSend(convId));
       sessionFailed.current = false;
       setKeyStatus('ready');
+      outbox.kick();
     } catch (err: any) {
       console.warn('[X3DH] Session establishment failed', err.message);
       sessionFailed.current = true;
-      setKeyStatus('error');
+      setKeyStatus(isTransient(err) ? 'offline' : 'error');
     }
+    if (await hasIdentityAlert(convId)) setIdentityChanged(true);
   }, [convId, conversation.contact_id, user]);
 
   useEffect(() => {
@@ -343,6 +337,10 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     // reconnect/foreground + a light poll while the conversation is open;
     // the local store makes each pass cheap and idempotent (cache hits).
     onReconnect(resume);
+    // Réseau revenu sans le socket : la session manquante est établie quand même
+    const offConnection = onConnectionChange(offline => {
+      if (!offline && sessionFailed.current) resume();
+    });
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') resume();
     });
@@ -359,23 +357,42 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       catchUp.stop();
       offNewMessage();
       offReconnect();
+      offConnection();
       appStateSub.remove();
       clearInterval(pollId);
       clearInterval(tickId);
     };
   }, [convId]);
 
-  // Clavier affiché : les derniers messages restent visibles au-dessus du champ.
-  // La vue native, et pas FlatList.scrollToEnd : pendant l'animation, un
-  // événement de défilement lui rend l'ancienne hauteur, et elle ne bouge pas.
+  // Clavier affiché : les derniers messages restent visibles au-dessus du champ
   useEffect(() => {
     const sub = Keyboard.addListener('keyboardDidShow', () => {
-      // (React Native annonce ici un élément JSX ; c'est la ScrollView)
-      const scroll = flatListRef.current?.getScrollResponder() as unknown as ScrollView | null;
-      scroll?.scrollToEnd({ animated: true });
+      scrollToBottom(true);
     });
     return () => sub.remove();
   }, []);
+
+  // Messages en attente. Confirmé, un message passe de la file à la liste d'un
+  // seul coup : il ne disparaît pas de l'écran entre les deux.
+  useEffect(() => {
+    let mounted = true;
+    outbox.pending(convId).then(p => { if (mounted) setPending(p); });
+    const unsubscribe = outbox.subscribe(convId, ({ pending, sent }) => {
+      setPending(pending);
+      if (!sent) return;
+      setMessages(prev => upsertMessage(prev, {
+        id: sent.result.id, client_id: sent.id, sender_id: sent.senderId, ciphertext: '', iv: '',
+        sent_at: sent.result.sentAt, expires_at: sent.result.expiresAt, plaintext: sent.text,
+      }));
+    });
+    return () => { mounted = false; unsubscribe(); };
+  }, [convId]);
+
+  // L'alerte de changement d'identité a été vue : elle ne revient pas
+  useEffect(() => {
+    if (!identityChanged) return;
+    return () => { setIdentityAlert(convId, false).catch(() => {}); };
+  }, [identityChanged, convId]);
 
   // ── Signalement et blocage ────────────────────────────────────────────────
   const contactId = conversation.contact_id;
@@ -432,6 +449,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           text: 'Supprimer',
           style: 'destructive',
           onPress: async () => {
+            await outbox.removeConversation(convId);
             await deleteConversationStore(convId);
             await wipeConversationCrypto(convId);
             onBack();
@@ -458,64 +476,90 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // ── Send message ──────────────────────────────────────────────────────────
   const handleChangeText = (text: string) => {
     if (echoGuard.isEcho(text)) return;   // le message parti qui revient (composer.ts)
+    draft.current = text;
     setInput(text);
   };
 
+  // Le message rejoint la file d'envoi, qui le chiffre et l'envoie : tout de
+  // suite, ou au retour du réseau (outbox.ts)
   const handleSend = async () => {
-    if (!input.trim() || !drReady || sending) return;
-    const text = input.trim();
-    echoGuard.sent(text);
+    const typed = draft.current.trim();
+    if (!typed || !canTypeAndSend) return;
+    draft.current = '';
     setInput('');
-    setSending(true);
-    let sentIv: string | null = null;
+    const text = await echoGuard.sent(typed);
+    atBottom.current = true;
     try {
-      const { ciphertext, iv, header } = await drEncrypt(convId, text);
-      const ratchetHeader = JSON.stringify(header);
-      const expiresIn = TTL_OPTIONS[ttlIndex].value;
-      sentIv = iv;
-      unconfirmed.set(iv, text);
-      const { id, sentAt, expiresAt } = await api.messages.send(convId, ciphertext, iv, ratchetHeader, expiresIn);
-      // Own messages can never be re-decrypted (sending-chain key) — persist
-      // before any reload can look them up, or they'd show as "other device"
-      await setPlaintext(convId, id, text, expiresAt, { senderId: user!.id, sentAt }).catch(() => {});
-      unconfirmed.delete(iv);
-      // upsert: a catch-up pass may already have listed it
-      setMessages(prev => upsertMessage(prev, {
-        id, sender_id: user!.id,
-        ciphertext, iv, ratchet_header: ratchetHeader, sent_at: sentAt,
-        expires_at: expiresAt, plaintext: text,
-      }));
+      await outbox.add({
+        convId, contactId, text, expiresIn: TTL_OPTIONS[ttlIndex].value,
+      });
     } catch (err: any) {
-      if (sentIv && isTransient(err)) {
-        // Réponse perdue : le serveur a peut-être reçu le message. S'il l'a,
-        // loadMissed l'affiche et le retire de `unconfirmed`.
-        await loadMissed().catch(() => {});
-        if (!unconfirmed.has(sentIv)) return;
-      } else if (sentIv) {
-        unconfirmed.delete(sentIv);   // refusé par le serveur : jamais envoyé
-      }
-      setInput(current => current || text);
-      Alert.alert('Message non envoyé', err.message);
-    } finally {
-      setSending(false);
+      // Affiché et envoyé, mais pas gardé si l'app se ferme avant
+      console.warn('[Outbox] File non enregistrée :', err.message);
     }
   };
 
+  const showOutgoing = (item: Outgoing) => {
+    if (item.refused) {
+      Alert.alert('Message non envoyé', item.refused, [
+        { text: 'Annuler', style: 'cancel' },
+        { text: 'Supprimer', style: 'destructive', onPress: () => { outbox.remove(item.id); } },
+        { text: 'Renvoyer', onPress: () => { outbox.retry(item.id); } },
+      ]);
+      return;
+    }
+    Alert.alert('Message en attente', 'Il partira dès que la connexion le permettra.');
+  };
+
   // Un message éphémère quitte l'écran à l'expiration, sans attendre la réouverture
-  const visibleMessages = useMemo(
-    () => messages.filter(m => !m.expires_at || new Date(m.expires_at).getTime() > Date.now()),
-    [messages, tick],
-  );
+  // Les messages en attente suivent, à la fin
+  const rows = useMemo<Message[]>(() => [
+    ...messages.filter(m => !m.expires_at || new Date(m.expires_at).getTime() > Date.now()),
+    ...pending.map(p => ({
+      id: p.id, client_id: p.id, sender_id: p.senderId, ciphertext: '', iv: '',
+      sent_at: p.createdAt, plaintext: p.text, outgoing: p,
+    })),
+  ], [messages, pending, tick]);
+
+  // La vue native, et pas FlatList.scrollToEnd : celle-ci vise la fin d'après
+  // ses propres mesures, en retard quand le clavier s'ouvre ou qu'une bulle
+  // vient d'arriver, et s'arrête avant le dernier message.
+  const scrollToBottom = (animated: boolean) => {
+    atBottom.current = true;
+    dragged.current = false;
+    // (React Native annonce ici un élément JSX ; c'est la ScrollView)
+    const scroll = flatListRef.current?.getScrollResponder() as unknown as ScrollView | null;
+    scroll?.scrollToEnd({ animated });
+  };
+
+  const handleContentSizeChange = () => {
+    const last = rows.length ? rowKey(rows[rows.length - 1]) : undefined;
+    const added = last !== lastRow.current;
+    // Une page plus ancienne ajoutée en haut ne ramène pas en bas
+    if (added || atBottom.current) scrollToBottom(added && lastRow.current !== undefined);
+    lastRow.current = last;
+  };
+
+  const handleScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!dragged.current) return;
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    atBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
+  };
 
   const renderMessage = ({ item }: { item: Message }) => {
     const isMine = item.sender_id === user?.id;
     const expiryLabel = item.expires_at ? formatExpiry(item.expires_at) : null;
-    return (
+    const { outgoing } = item;
+    const bubble = (
       <View style={[styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs]}>
         <Text style={[styles.bubbleText, item.error && styles.bubbleError]}>
           {item.plaintext ?? '…'}
         </Text>
         <View style={styles.bubbleMeta}>
+          {outgoing?.refused && <Text style={styles.bubbleRefused}>⚠️ Non envoyé</Text>}
+          {outgoing && !outgoing.refused && (
+            <Text style={styles.bubbleTime} accessibilityLabel="En attente d'envoi">🕓</Text>
+          )}
           <Text style={styles.bubbleTime}>
             {new Date(item.sent_at).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' })}
           </Text>
@@ -525,10 +569,15 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         </View>
       </View>
     );
+    return outgoing
+      ? <TouchableOpacity activeOpacity={0.7} onPress={() => showOutgoing(outgoing)}>{bubble}</TouchableOpacity>
+      : bubble;
   };
 
   const isEstablished = keyStatus === 'ready';
-  const canTypeAndSend = isEstablished && drReady && !blocked;
+  // Sans réseau, on écrit quand même : le message attend dans la file d'envoi
+  const waitingForContact = isEstablished && !drReady;
+  const canTypeAndSend = keyStatus !== 'error' && !waitingForContact && !blocked;
   const ttl = TTL_OPTIONS[ttlIndex];
 
   return (
@@ -554,6 +603,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
             {contactDeleted ? 'Historique conservé sur ce téléphone'
               : keyStatus === 'establishing' ? '🔄 Chiffrement en cours…'
               : keyStatus === 'error'      ? '⚠️ Chiffrement non établi'
+              : keyStatus === 'offline'    ? '⏳ En attente de connexion…'
               : !drReady                   ? '⏳ En attente du premier message…'
               :                             '🔒 Chiffré de bout en bout (Double Ratchet)'}
           </Text>
@@ -572,6 +622,9 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       </View>
 
       {/* Statut */}
+      {!contactDeleted && (
+        <OfflineBanner text="Pas de connexion. Vos messages partiront dès son retour." />
+      )}
       {contactDeleted && (
         <View style={[styles.statusBanner, styles.statusBannerWarn]}>
           <Text style={styles.statusText}>
@@ -617,22 +670,23 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       )}
 
       {/* Messages */}
-      {loading
+      {loading && rows.length === 0
         ? <ActivityIndicator style={{ flex: 1 }} color={theme.accent} />
         : (
           <FlatList
             ref={flatListRef}
-            data={visibleMessages}
+            data={rows}
             extraData={tick}
-            keyExtractor={(item) => item.id}
+            keyExtractor={rowKey}
             renderItem={renderMessage}
             contentContainerStyle={styles.messageList}
-            onLayout={() => flatListRef.current?.scrollToEnd({ animated: false })}
-            onContentSizeChange={() => {
-              // Pagination prepends above the viewport — don't yank to bottom
-              if (suppressAutoScroll.current) { suppressAutoScroll.current = false; return; }
-              flatListRef.current?.scrollToEnd({ animated: true });
-            }}
+            keyboardShouldPersistTaps="handled"
+            onLayout={() => { if (atBottom.current) scrollToBottom(false); }}
+            onContentSizeChange={handleContentSizeChange}
+            onScrollBeginDrag={() => { dragged.current = true; atBottom.current = false; }}
+            onScrollEndDrag={handleScrollEnd}
+            onMomentumScrollEnd={handleScrollEnd}
+            onScrollToTop={() => { atBottom.current = false; }}
             onStartReached={loadOlder}
             onStartReachedThreshold={0.1}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
@@ -659,30 +713,27 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           style={[styles.textInput, !canTypeAndSend && styles.textInputDisabled]}
           placeholder={
             blocked                       ? 'Contact bloqué'
-            : keyStatus === 'establishing' ? 'Chiffrement en cours…'
             : keyStatus === 'error'       ? 'Chiffrement non disponible'
-            : !drReady                    ? 'En attente du premier message…'
+            : waitingForContact           ? 'En attente du premier message…'
             :                              'Message…'
           }
           placeholderTextColor={theme.textFaint}
           value={input}
           onChangeText={handleChangeText}
           multiline
+          maxLength={MAX_LENGTH}
           editable={canTypeAndSend}
           onSubmitEditing={handleSend}
           blurOnSubmit={false}
         />
         <TouchableOpacity
-          style={[styles.sendBtn, (!canTypeAndSend || !input.trim() || sending) && styles.sendBtnDisabled]}
+          style={[styles.sendBtn, (!canTypeAndSend || !input.trim()) && styles.sendBtnDisabled]}
           onPress={handleSend}
-          disabled={!canTypeAndSend || !input.trim() || sending}
+          disabled={!canTypeAndSend || !input.trim()}
           accessibilityRole="button"
           accessibilityLabel="Envoyer"
         >
-          {sending
-            ? <ActivityIndicator color={theme.onAccent} size="small" />
-            : <Text style={styles.sendBtnText}>↑</Text>
-          }
+          <Text style={styles.sendBtnText}>↑</Text>
         </TouchableOpacity>
       </View>}
 
@@ -774,6 +825,7 @@ const useStyles = makeStyles(t => ({
   bubbleText: { color: t.text, fontSize: 16, lineHeight: 22 },
   bubbleError: { color: t.danger, fontStyle: 'italic' },
   bubbleMeta: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 3 },
+  bubbleRefused: { color: t.danger, fontSize: 12, fontWeight: '600' },
   bubbleTime: { color: t.textSoft, fontSize: 11 },
   bubbleExpiry: { color: t.ephemeral, fontSize: 11 },
   inputBar: {

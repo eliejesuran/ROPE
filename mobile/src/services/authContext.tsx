@@ -12,7 +12,8 @@ import {
   wipeAllCryptoState,
 } from './crypto';
 import { wipeMessageStore } from './messageStore';
-import { connectSocket, disconnectSocket } from './socket';
+import { outbox } from './outbox';
+import { connectSocket, disconnectSocket, onAuthRejected } from './socket';
 
 const SPK_MAX_AGE_DAYS = 7;
 
@@ -45,8 +46,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // La file d'envoi suit le compte connecté
+  const userId = user?.id;
   useEffect(() => {
-    // Restaurer la session existante au démarrage
+    if (!userId) return;
+    outbox.start(userId);
+    return () => outbox.stop();
+  }, [userId]);
+
+  useEffect(() => {
+    // Jeton refusé, au démarrage ou plus tard : retour à la connexion. Les
+    // messages et les clés restent sur le téléphone pour ce même compte.
+    onAuthRejected(async () => {
+      console.warn('[Auth] Token rejected by server, clearing session');
+      await SecureStore.deleteItemAsync('auth_token');
+      await SecureStore.deleteItemAsync('user_data');
+      setUser(null);
+    });
+
+    // Restaurer la session existante au démarrage, sans attendre le réseau :
+    // hors ligne, l'app s'ouvre sur ce que le téléphone sait déjà
     (async () => {
       try {
         const token = await SecureStore.getItemAsync('auth_token');
@@ -54,24 +73,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (token && userData) {
           const parsed = JSON.parse(userData);
-          try {
-            await connectSocket();
-            // Socket OK — restore session
-            setUser(parsed);
-            console.log('[Auth] Session restored for userId:', parsed.id);
-          } catch (err: any) {
-            const isAuthError = err?.message === 'Invalid token' || err?.message === 'Authentication required';
-            if (isAuthError) {
-              // Server rejected the token — clear everything, go to login
-              console.warn('[Auth] Token rejected by server, clearing session');
-              await SecureStore.deleteItemAsync('auth_token');
-              await SecureStore.deleteItemAsync('user_data');
-            } else {
-              // Network error — keep session, REST calls will still work
-              setUser(parsed);
-              console.warn('[Auth] Socket unavailable, continuing without real-time');
-            }
-          }
+          setUser(parsed);
+          console.log('[Auth] Session restored for userId:', parsed.id);
+          connectSocket().catch((err) => {
+            console.warn('[Auth] Socket unavailable for now:', err.message);
+          });
         }
       } catch (err) {
         console.warn('[Auth] Failed to restore session:', err);
