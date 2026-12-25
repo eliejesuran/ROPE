@@ -41,6 +41,19 @@ Au simulateur, qui ne reçoit pas de vraie notification : `xcrun simctl push <ud
 4. Tester le cron : `UPDATE messages SET expires_at = NOW() - INTERVAL '1 second' WHERE id = '...';` → attendre 1 min → le message doit avoir `deleted_at` et `ciphertext = ''`
 5. Recharger la conversation → le message expiré n'apparaît plus
 
+## Photos, vocaux, réponses
+Les **deux** iPhone doivent avoir la nouvelle version : l'ancienne affiche un texte illisible à la place.
+1. 📷 → choisir trois photos, en retirer une (✕), écrire une légende, ↑ → deux messages, la légende sous le dernier. Toucher une photo : plein écran, pincer pour agrandir
+2. 🎤 → iOS demande le micro la première fois. Attendre le point **rouge** avant de parler ; la forme d'onde bouge. ↑ envoie, « Annuler » efface. Même essai avec des écouteurs Bluetooth
+3. Écouter un vocal reçu, le mettre en pause, en lancer un autre (le premier s'arrête). Téléphone en mode silencieux : on l'entend quand même
+4. Appui long sur un message → « Répondre ». Toucher la citation, dans la bulle, ramène au message, encadré jusqu'au prochain défilement
+5. Mode avion : envoyer une photo et un vocal → 🕓. Fermer l'app, couper le mode avion, rouvrir → ils partent seuls, une fois
+6. En base, après réception : `SELECT count(*) FROM media;` → 0
+7. Refuser le micro (Réglages → ROPE) → l'app l'explique et propose d'ouvrir les réglages
+8. Appel téléphonique pendant un enregistrement → l'app ne plante pas
+
+Au simulateur : au premier enregistrement, macOS demande d'autoriser le micro du Mac. Tant qu'on n'a pas répondu, tous les modules Expo de l'app attendent (rien ne s'enregistre plus).
+
 ## Export RGPD
 1. Ouvrir le menu `⋯` → « Exporter mes données (RGPD) »
 2. La feuille de partage s'ouvre avec `rope-export-AAAA-MM-JJ.json` → « Enregistrer dans Fichiers » → l'ouvrir : compte, conversations, nombre de messages
@@ -65,15 +78,15 @@ Au simulateur, qui ne reçoit pas de vraie notification : `xcrun simctl push <ud
 ## Nom, contacts, étoiles, apparence
 
 1. **Première connexion** : « Comment vous appelez-vous ? » s'affiche une seule fois. « Plus tard » fonctionne. Le contact voit le nom choisi
-2. **Renommer un contact** : conversation → `⋯` → « Modifier le nom ». Le nouveau nom apparaît dans la conversation et la liste, sur ce téléphone seulement. Laissé vide : retour au nom d'origine
+2. **Renommer un contact** : conversation → `⋯` → « Modifier le nom ». Le nouveau nom apparaît dans la conversation et la liste, sur ce téléphone seulement. `⋯` → « Rétablir le nom d'origine » (présent seulement si le nom a été changé) : retour au nom d'avant
 3. **Synchroniser** : menu `⋯` → interrupteur « Synchroniser mes contacts » → accord d'iOS → les contacts déjà sur ROPE apparaissent sous « Vos contacts sur ROPE ». Interrupteur coupé : la section disparaît
 4. **Refus de l'accès** : iOS → Réglages → ROPE → Contacts désactivé → l'app l'explique, sans planter
-5. **Étoiles et tri** : échanger des messages dans les deux sens → les étoiles jaunes apparaissent (1 à 5) au retour sur la liste. « ★ Proches » trie par étoiles, « Récents » par date
+5. **Étoiles et tri** : échanger des messages dans les deux sens → les étoiles apparaissent au retour sur la liste, toujours sur 5 : les jaunes sont obtenues, les pâles non. « ★ Proches » trie par étoiles, « Récents » par date
 6. **Jour et nuit** : changer l'apparence du téléphone, app ouverte → les couleurs suivent aussitôt
 7. **Champ de saisie** : taper un mot mal orthographié et envoyer sans espace, pendant qu'iOS propose la correction → le mot corrigé part, une seule fois, et le champ est vide. Le message envoyé est entièrement visible, clavier ouvert ou fermé
 8. **Clavier** : ouvrir le clavier dans une conversation pleine → le dernier message reste visible
 9. **Dates** : une conversation de plusieurs jours montre « Hier », « Aujourd'hui » ou la date au-dessus du premier message de chaque jour
-10. **Copier** : appui long sur un message → « Copier » → coller dans une autre app. Un appui court ferme seulement le clavier
+10. **Copier** : appui long sur un message → « Copier le texte » → coller dans une autre app. Un appui court ferme seulement le clavier
 11. **Connexion** : taper `0470 12 34 56` → « Numéro complet : +32470123456 » s'affiche avant l'envoi (téléphone réglé sur la Belgique)
-12. **Ajouter un contact** : la conversation n'apparaît chez lui qu'au premier message
+12. **Ajouter un contact** : « Ajouter par numéro » est caché au-dessus de la liste. Tirer un peu vers le bas le découvre et il reste ; tirer plus met aussi la liste à jour ; remonter le cache. Sans aucune conversation, il est toujours visible. La conversation n'apparaît chez lui qu'au premier message
 13. **Rechercher** : conversation → `⋯` → « Rechercher un message ». « ete » trouve « Été ». Toucher un résultat ramène au message, encadré. Marche aussi en mode avion

@@ -92,6 +92,13 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | Messages non lus : pastille rouge sur l'icône, ligne mise en évidence et compteur gris dans la liste. Compté par le serveur d'après `delivered_at` et `read_at`, donc juste aussi avec les apps plus anciennes | `backend/src/services/unread.js`, `push.js` (`badge`) ; `unread.ts`, `conversationCache.ts`, `ConversationListScreen.tsx` |
 | Toucher une notification ouvre sa conversation, app ouverte ou fermée | `App.tsx` |
 | Connexion avec un numéro national (`0470 …`) : le numéro complet est affiché avant l'envoi du code | `phone.ts` (`toE164In`), `region.ts`, `AuthScreen.tsx` |
+| Ses messages à droite, ceux du contact à gauche (inversé le 24/12 à la demande de l'utilisateur) | `ChatScreen.tsx` |
+| Photos de la galerie, dix à la fois, avec légende ; plein écran. Aucune autorisation demandée (sélecteur du système) | `photos.ts`, `components/Photo.tsx`, `mediaFiles.ts`, `media.ts`, `backend/src/routes/media.js` |
+| Messages vocaux, 5 min au plus, forme d'onde, un seul à la fois | `voice.ts`, `levels.ts`, `components/VoiceRecorder.tsx`, `VoiceBubble.tsx`, `Waveform.tsx` |
+| Répondre à un message précis ; toucher la citation y ramène | `content.ts`, `components/QuoteView.tsx` |
+| « Rétablir le nom d'origine » d'un contact | `ChatScreen.tsx` |
+| Étoiles affichées sur 5 (obtenues et restantes) | `components/Stars.tsx` |
+| « Ajouter par numéro » caché au-dessus de la liste, découvert en tirant vers le bas | `ConversationListScreen.tsx` |
 | Évaluation d'une version ordinateur : difficile, après le multi-appareils | `CLAUDE.md` |
 
 ## Bugs corrigés — audit crypto (12/06/2026) et suites
@@ -138,3 +145,10 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | 34 | 🟠 Élevé | ✅ Corrigé 24/12 | `App.tsx` | Toucher une notification ouvrait la liste, pas la conversation | `useLastNotificationResponse`, une seule fois par notification |
 | 35 | 🟡 Moyen | ✅ Corrigé 24/12 | `validate.js`, routes | Entrées mal formées : erreur 500 au lieu de 400 (9 cas) | Formats vérifiés avant la requête SQL |
 | 36 | 🟡 Moyen | ✅ Corrigé 24/12 | `AuthScreen.tsx` | Connexion : `0470…` refusé ; panne du serveur annoncée comme « Code invalide » | Indicatif tiré de la région du téléphone ; « Connexion impossible » en cas de panne |
+| 37 | 🟠 Élevé | ✅ Corrigé 24/12, avant livraison | `VoiceRecorder.tsx` | « Annuler » un vocal aurait planté : à la fermeture, `useAudioRecorder` libère l'enregistreur **avant** notre nettoyage, qui le lisait encore. Et l'app se figeait tant que le micro se préparait, car l'état était interrogé toutes les 100 ms | Fichier gardé dans une ref, plus aucun accès à l'enregistreur au démontage ; interrogé seulement une fois l'enregistrement lancé |
+| 38 | 🟠 Élevé | ✅ Corrigé 24/12, avant livraison | `package.json` | `npx expo install expo-audio` a amené `expo-asset` 58, pour une app en SDK 54 : l'app ne démarrait plus. Les tests et `tsc` ne le voient pas | `expo-asset` ~12.0.14 en dépendance directe. Lancer `expo-doctor` **et** ouvrir l'app après tout ajout |
+| 39 | ⚪ Mineur | ✅ Corrigé 24/12 | `env.setup.js` (tests) | Un test du serveur, jamais le même, échouait de temps en temps. macOS laisse deux programmes écouter sur le même port (`127.0.0.1` et toutes les adresses) : une requête partait vers un autre programme du Mac | Les tests passent par `::1` sur macOS |
+| 40 | 🔴 Critique | ✅ Corrigé 25/12 (audit) | `session.ts` | L'identité connue d'un contact était oubliée quand la session se reconstruisait : un changement de clé pouvait passer sans alerte | L'identité reste épinglée ; toute autre déclenche l'alerte 🔑. Tests : `identity.test.ts` |
+| 41 | 🟠 Élevé | ✅ Corrigé 25/12 (audit) | `authController.js`, `session.js`, `auth.js` | Essais de code comptés trop tard ; session impossible à fermer avant ses 30 jours | Essai compté avant la comparaison ; un compte, une session (`users.token_version`). Tests : `session.test.js` |
+| 42 | 🟠 Élevé | ✅ Corrigé 25/12 (audit) | `messagesController.js`, `media.js`, `websocket.js`, `keys.js`, `push.js`, `moderation.js` | Plusieurs actions sans plafond par compte | Plafonds partout, et `SMS_MAX_PER_DAY`. Tests : `limits.test.js` |
+| 43 | 🟡 Moyen | ✅ Corrigé 25/12 (audit) | `login.ts` | Taper un autre numéro à la connexion effaçait les messages avant même la vérification du code ; une app réinstallée retrouvait la session sans code | Effacement après acceptation du code seulement ; app neuve : code demandé. Une mise à jour ne supprime rien. Tests : `login.test.ts` |

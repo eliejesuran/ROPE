@@ -15,7 +15,8 @@ Particulier résidant en Belgique, sans activité commerciale. Contact : privacy
 | # | Finalité | Base légale | Données | Durée |
 |---|---|---|---|---|
 | 1 | Authentification | Exécution du contrat (Art. 6.1.b) | Empreinte du numéro de téléphone, 4 derniers chiffres | Durée du compte |
-| 2 | Messagerie | Exécution du contrat (Art. 6.1.b) | Messages chiffrés (contenu illisible), horodatages | Jusqu'à la suppression du message ou du compte, ou l'expiration (éphémères) |
+| 2 | Messagerie | Exécution du contrat (Art. 6.1.b) | Messages chiffrés (contenu illisible), horodatages | Jusqu'à la suppression du message ou du compte, ou l'expiration (éphémères) ; les dates d'un message effacé, 30 jours de plus |
+| 2 bis | Photos et messages vocaux | Exécution du contrat (Art. 6.1.b) | Fichiers chiffrés (contenu illisible), taille | Effacés dès réception ; sinon 30 jours au plus, ou l'expiration du message. Absents des sauvegardes |
 | 3 | Sécurité | Intérêt légitime (Art. 6.1.f) | Journaux techniques (UUID uniquement) | 30 jours |
 | 4 | Recherche des contacts déjà sur ROPE (facultative) | Consentement (Art. 6.1.a) ; intérêt légitime pour les tiers du carnet (Art. 6.1.f) | Numéros du carnet d'adresses, sans les noms | Aucune : comparés puis oubliés |
 | 5 | Signalements et blocages | Intérêt légitime (Art. 6.1.f) | Comptes concernés, motif | 12 mois après traitement ; blocage : tant qu'il existe |
@@ -30,11 +31,13 @@ Particulier résidant en Belgique, sans activité commerciale. Contact : privacy
 - Nom d'affichage (optionnel, choisi par l'utilisateur)
 - Clé publique de l'appareil
 - Messages chiffrés (ciphertext) — contenu illisible par nos soins
+- Photos et messages vocaux chiffrés, le temps de leur livraison — contenu illisible par nos soins
 - Horodatages d'envoi/réception/lecture (le nombre de messages non lus en est déduit)
 
 **Ce que nous ne collectons PAS :**
 - Numéro de téléphone en clair
-- Contenu des messages (chiffré côté client)
+- Contenu des messages, des photos et des messages vocaux (chiffré côté client)
+- Galerie de photos : l'app ne reçoit que les photos choisies, dont le lieu, la date et l'appareil sont retirés avant l'envoi
 - Carnet d'adresses (la synchronisation facultative ne laisse rien sur le serveur)
 - Surnoms donnés aux contacts et étoiles : ils restent sur le téléphone
 - Localisation
@@ -70,7 +73,7 @@ Messages, clés et numéros (hachés) restent dans l'UE ; les services utilisés
 ### Sécurité
 
 - Chiffrement en transit : TLS 1.3
-- Chiffrement des messages : AES-256-GCM AEAD (bout en bout, clé côté client, authentification intégrée)
+- Chiffrement des messages, photos et vocaux : AES-256-GCM AEAD (bout en bout, clé côté client, authentification intégrée)
 - Stockage des mots de passe / codes : bcrypt (facteur 10)
 - Journaux : pseudonymisés (UUID uniquement)
 - Accès serveur : clé SSH uniquement, connexion root interdite, fail2ban

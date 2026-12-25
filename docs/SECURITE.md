@@ -30,7 +30,8 @@ iPhone A                         Serveur                        iPhone B
 Double Ratchet — propriétés :
 - **Forward secrecy** : chaque message a sa propre clé dérivée via `HMAC-SHA256(CK, 0x01)`, effacée après usage
 - **Post-compromise security** : DH ratchet automatique à chaque réponse, renouvelle `RK`, `CKs`, `CKr`
-- **Messages hors-ordre** : cache des clés sautées jusqu'à 50 par chaîne
+- **Messages hors-ordre** : cache des clés sautées jusqu'à 50 par chaîne, 500 en tout
+- **Secret partagé (SK)** : effacé une fois le ratchet lancé, il n'en reste qu'une empreinte (`session_mark_<convId>`)
 
 Format ciphertext : `base64(cipher_bytes ‖ 16-byte GCM auth tag)` — compatible Web Crypto.
 
@@ -55,6 +56,26 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 - `client_id` : UUID tiré par l'app, unique par expéditeur. Le serveur reconnaît un renvoi et rend la première réponse, sans seconde notification. Il n'est rendu qu'à l'expéditeur.
 - Identité du contact changée depuis l'écriture : le message n'est pas envoyé tout seul, l'utilisateur décide. L'alerte 🔑 est gardée jusqu'à son affichage, même si le changement est découvert conversation fermée.
 
+## Photos, messages vocaux, réponses (`content.ts`, `mediaFiles.ts`, `media.ts`)
+
+- **Contenu** : un texte simple reste du texte simple. Photo, vocal et réponse sont du JSON derrière la marque `\u0001rope1:`, **dans** le texte chiffré par le Double Ratchet. Tout ce qui arrive est vérifié champ par champ ; un genre inconnu s'affiche « demande une version plus récente ». Une app d'avant cette version affiche le JSON brut, qui se lit bien une fois l'app à jour.
+- **Fichier** : AES-256-GCM (`@noble/ciphers`, comme le reste du protocole), clé de 32 octets tirée au hasard pour chaque fichier, transmise dans le message. Disposition : IV 12 ‖ chiffré ‖ étiquette 16. La même copie chiffrée va au serveur et reste dans `documentDirectory/media/<conversation>/<id>`.
+- **Serveur** (`routes/media.js`, table `media`) : `PUT` par l'expéditeur, `GET` et `DELETE` par les deux participants. Il ne sait pas s'il s'agit d'une photo ou d'une voix. 5 Mo par fichier, 150 Mo par jour et par compte, `MEDIA_TOTAL_MAX_MB` en tout.
+- **Durée** : le destinataire vérifie le fichier (étiquette GCM), le range, puis demande son effacement. Sinon : 2 jours si le message n'est jamais parti, 30 jours au plus, ou l'expiration du message éphémère.
+- **Ordre d'envoi** (`outbox`) : le fichier, puis le message avec `mediaId`. 410 si le fichier a été purgé entre-temps : l'app le renvoie une fois.
+- **Rien de lisible sur le disque**, sauf le temps d'une étape : copie du sélecteur de photos, enregistrement, vocal en cours d'écoute (le lecteur du téléphone exige un fichier). Effacées aussitôt, et au démarrage si l'app a été fermée au milieu (`sweepClearFiles`).
+- **Métadonnées** : la photo est reconstruite en JPEG (1 600 px au plus). Lieu, date et modèle d'appareil disparaissent (vérifié sur une photo géolocalisée).
+- **Affichage** : une photo reçue n'est décodée que si c'est un JPEG de 4 096 px au plus. Une citation dont l'original n'est pas sur le téléphone est marquée « non vérifié ».
+- **Réponse à un message éphémère** : l'extrait n'est pas recopié, il survivrait à l'expiration.
+
+## Sessions du serveur (`services/session.js`)
+
+- **Un compte, une session** : le jeton porte un numéro (`users.token_version`). Se connecter ailleurs, se déconnecter ou supprimer son compte ferme la précédente : API, connexion temps réel, notifications. Un compte suspendu perd sa connexion ouverte en une minute au plus (`cron.js`).
+- **Code SMS** : 5 essais par code, comptés avant la comparaison ; 5 codes par 10 min et 10 par jour et par numéro (20 pour un compte de revue) ; `SMS_MAX_PER_DAY` tous numéros confondus. Redis en panne = aucun code envoyé.
+- **Limites par adresse** : en IPv6, comptées par bloc /64 (`services/clientKey.js`).
+- **Plafonds par compte** : messages 20 Mo par jour, fichiers en attente 100 Mo et 3 envois à la fois, 20 signalements par jour, 5 appareils notifiés, 200 clés à usage unique, 5 connexions temps réel.
+- **Sur le téléphone** (`login.ts`) : changer de compte n'efface les données du précédent qu'une fois le code accepté. Une app fraîchement installée demande toujours un code, même si le trousseau iOS a survécu à une suppression.
+
 ## Session et clés renouvelées (`upkeep.ts`)
 
 - Au lancement et au retour dans l'app, une fois par jour au plus : le jeton de 30 jours est échangé contre un neuf, et les clés publiées sont entretenues. La session ne s'arrête qu'après 30 jours sans ouvrir l'app, une déconnexion, une suspension ou une suppression.
@@ -65,7 +86,7 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 
 Un ratchet est par nature fragile à la désynchronisation : si un participant réinstalle l'app (nouvelle IK, nouveau ratchet), l'autre ne pourra plus jamais s'engrener dessus. Le reset fonctionne par **épinglage d'identité** (TOFU — *trust on first use*) :
 
-1. **Épinglage** : au X3DH, chaque côté stocke l'IK publique du contact (`peer_ik_<convId>`, SecureStore).
+1. **Épinglage** : au X3DH, chaque côté stocke l'IK publique du contact (`peer_ik_<convId>`, SecureStore). Elle survit à une reconstruction de session. Toute clé venue d'une autre identité (bundle ou init) déclenche l'alerte 🔑, quoi qu'annonce le serveur.
 2. **Détection à l'ouverture** : `establishSession` appelle `GET /api/keys/identity/:userId` (renvoie l'IK **sans consommer d'OPK**, contrairement à `GET /bundle`) et compare. Différente → `wipeConversationCrypto()` (conv_key + état DR + peer_ik, **l'historique déchiffré est conservé**) → bandeau 🔑 → X3DH neuf.
 3. **Détection en pleine conversation** : un échec de `drDecrypt` sur un message jamais vu déclenche une re-vérification d'identité (une fois par montage). Si l'identité a changé : reset + re-handshake + re-fetch — le message déclencheur devient déchiffrable (il est en tête de la nouvelle chaîne d'envoi, n=0).
 4. **Côté serveur** : changement d'IK dans `PUT /bundle` → purge des OPKs et inits en attente (jamais de consommation d'init périmé).

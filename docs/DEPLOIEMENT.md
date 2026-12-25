@@ -75,7 +75,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 
 ## Sauvegardes
 
-Chaque nuit, `deploy/backup.sh` exporte la base et `.env.production` (sans `SERVER_PEPPER`, une base restaurée ne retrouve aucun compte), les chiffre avec **age** vers une clé publique, et garde 14 jours de sauvegardes dans `~/backups`. La clé privée reste sur le Mac : qui prend le serveur ne peut pas lire les sauvegardes. Rien n'est écrit en clair sur le disque. La politique de confidentialité annonce ces 14 jours (section 6).
+Chaque nuit, `deploy/backup.sh` exporte la base et `.env.production` (sans `SERVER_PEPPER`, une base restaurée ne retrouve aucun compte), les chiffre avec **age** vers une clé publique, et garde 14 jours de sauvegardes dans `~/backups`. La clé privée reste sur le Mac : qui prend le serveur ne peut pas lire les sauvegardes. Rien n'est écrit en clair sur le disque. La politique de confidentialité annonce ces 14 jours (section 6). Les photos et vocaux en attente (`media`) n'y sont pas : la table est restaurée vide, et un fichier pas encore reçu est perdu pour son destinataire.
 
 1. **Clé, sur le Mac** (une fois). Ranger aussi une copie du fichier de clé dans le gestionnaire de mots de passe : clé perdue = sauvegardes illisibles.
    ```bash
@@ -165,11 +165,13 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 | `INFOBIP_BASE_URL` | *(vide)* | URL personnelle Infobip, en `https://` | SMS OTP |
 | `INFOBIP_API_KEY` | *(vide)* | clé API Infobip | SMS OTP |
 | `SMS_SENDERS` | *(vide)* | `+32:<numéro acheté>,+352:ROPE` | Expéditeur par pays, et liste des pays ouverts (aucun SMS ailleurs). La Belgique refuse « ROPE » : il faut un numéro. Vide = « ROPE » partout |
+| `SMS_MAX_PER_DAY` | *(vide → 500)* | *(vide → 500)* | SMS par jour, tous numéros confondus : borne la facture. Atteint : connexions par SMS refusées jusqu'au lendemain, le journal dit « plafond du jour atteint » |
 | `ALLOWED_ORIGINS` | *(vide → `*`)* | `https://ropeapp.eu` | CORS de l'API et de socket.io (navigateurs seulement) |
 | `TRUST_PROXY` | *(vide)* | `1` (Caddy) | `req.ip` = IP du client ; sans lui, rate-limit partagé par tous |
 | `REVIEW_ACCOUNTS` | *(vide)* | `+numéro:code,...` le temps de la revue, puis vide | Code fixe pour les comptes de revue Apple/Google, sans SMS |
 | `MODERATION_ALERT_PHONES` | *(vide)* | `+numéro,...` (compte ROPE avec notifications) | Notification à chaque signalement et à 9 h s'il en reste ; vide = avertissement au démarrage |
 | `BACKUP_RECIPIENT` | *(vide)* | `age1...` (clé publique) | Lu par `deploy/backup.sh` seulement, pas par le backend |
+| `MEDIA_TOTAL_MAX_MB` | *(vide → 512)* | *(vide → 512)* | Place totale des photos et vocaux en attente, dans PostgreSQL. Compter le double sur le disque (journal WAL). Pleine : envois refusés (507), l'app réessaie ; le journal dit « media : espace plein » |
 | `PORT` | `3000` | `3000` (derrière Caddy) | Port HTTP |
 | `NODE_ENV` | `development` | `production` | Vérification de la config au démarrage, SSL DB, rate-limits stricts |
 
