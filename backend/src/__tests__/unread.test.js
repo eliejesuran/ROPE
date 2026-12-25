@@ -113,6 +113,33 @@ describe('nombre de messages non lus', () => {
   });
 });
 
+describe('aperçu dans la liste (peek)', () => {
+  const peek = (user, query = '') =>
+    request(app).get(`/api/messages/${convAB}/peek${query}`).set(as(user));
+
+  it('rend les mêmes messages, sans en marquer aucun comme lu', async () => {
+    const ids = [await send(alice, convAB), await send(alice, convAB)];
+    const res = await peek(bob).expect(200);
+    expect(res.body.messages.map((m) => m.id)).toEqual(ids);
+    expect(res.body.messages[0]).toMatchObject({ ciphertext: 'AAAA', iv: 'BBBB', sender_id: alice.user.id });
+    expect(await unread(bob)).toEqual({ [convAB]: 2 });
+
+    const opened = await request(app).get(`/api/messages/${convAB}`).set(as(bob)).expect(200);
+    expect(opened.body.messages.map((m) => m.id)).toEqual(ids);
+    expect(await unread(bob)).toEqual({ [convAB]: 0 });
+  });
+
+  it('mêmes pages, mêmes refus que la lecture', async () => {
+    await send(alice, convAB);
+    const [first] = (await peek(bob)).body.messages;
+    expect((await peek(bob, `?before=${first.sent_at}`)).body.messages).toEqual([]);
+    await peek(bob, '?before=demain').expect(400);
+    await peek(carol).expect(403);
+    await request(app).get(`/api/messages/${convAB}/peek`).expect(401);
+    await request(app).get('/api/messages/pas-un-uuid/peek').set(as(bob)).expect(400);
+  });
+});
+
 describe('pastille des notifications', () => {
   it('donne le total de toutes les conversations, message envoyé compris', async () => {
     const convCB = await converse(carol, '+32472222222');

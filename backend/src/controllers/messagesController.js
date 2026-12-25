@@ -153,7 +153,9 @@ exports.sendMessage = async (req, res) => {
 };
 
 // ── Get messages ──────────────────────────────────────────────────────────────
-exports.getMessages = async (req, res) => {
+// Ouvrir une conversation la marque lue (services/unread.js). `peek` ne marque
+// rien : l'app y prend de quoi montrer le début du dernier message dans la liste.
+const readMessages = ({ peek }) => async (req, res) => {
   try {
     const { conversationId } = req.params;
     const { before, limit = '50' } = req.query;
@@ -189,11 +191,13 @@ exports.getMessages = async (req, res) => {
     );
 
     // Mark as delivered
-    await pool.query(
-      `UPDATE messages SET delivered_at = NOW()
-       WHERE conversation_id = $1 AND sender_id != $2 AND delivered_at IS NULL`,
-      [conversationId, userId]
-    );
+    if (!peek) {
+      await pool.query(
+        `UPDATE messages SET delivered_at = NOW()
+         WHERE conversation_id = $1 AND sender_id != $2 AND delivered_at IS NULL`,
+        [conversationId, userId]
+      );
+    }
 
     res.json({ messages: messages.reverse() });
   } catch (err) {
@@ -201,6 +205,8 @@ exports.getMessages = async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch messages' });
   }
 };
+exports.getMessages = readMessages({ peek: false });
+exports.peekMessages = readMessages({ peek: true });
 
 // ── Delete a message (GDPR right to erasure) ──────────────────────────────────
 exports.deleteMessage = async (req, res) => {
