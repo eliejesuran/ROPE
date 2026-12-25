@@ -11,7 +11,7 @@ Production : serveur UpCloud à Francfort, API `https://api.ropeapp.eu`, site `h
 | Redis | Self-hosted sur le VPS (container Docker) | Quotas seulement (codes SMS, synchronisation des contacts), rien à persister |
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
 | Domaine | **Infomaniak** (Suisse, pays reconnu adéquat par l'UE) | Registrar et DNS ; le MX pointe vers la messagerie Infomaniak (adresses `support@`, `privacy@`) |
-| SMS OTP | **SMSBOX** (JAAN bv, Belgique ; premier choix, compte en cours) ou **Infobip** : les deux sont intégrés | SMSBOX : serveurs en Belgique, numéro court 8xxx partagé inclus, crédits prépayés, numéros et textes gardés 13 mois. Infobip : contrat avec Infobip Ltd (Royaume-Uni, pays adéquat). Données dans ses centres de données de l'UE par défaut (DPA, art. 6.2), mais support possible depuis hors UE : demander par écrit la région UE verrouillée |
+| SMS OTP | **SMSBOX** (JAAN bv, Belgique), choisi le 25/12. Infobip, abandonné, reste dans le code | SMSBOX : serveurs en Belgique, numéro court 8xxx partagé inclus, crédits prépayés, numéros et textes gardés 13 mois. Infobip : contrat avec Infobip Ltd (Royaume-Uni, pays adéquat). Données dans ses centres de données de l'UE par défaut (DPA, art. 6.2), mais support possible depuis hors UE : demander par écrit la région UE verrouillée |
 | Push notifications | **Expo Push Service** (intermédiaire US) | Jeton de l'appareil, texte générique, identifiant de conversation et nombre de non lus : pas de contenu |
 | Object storage (futures pièces jointes) | **UpCloud Managed Object Storage** (région EU) | Compatible S3 |
 | Monitoring | **Grafana Cloud EU** (région Frankfurt) ou self-hosted | Stack Grafana+Prometheus sur le VPS |
@@ -31,7 +31,7 @@ Production : serveur UpCloud à Francfort, API `https://api.ropeapp.eu`, site `h
 | `deploy/restore.sh` | Restauration en production (écrase la base, `--ecraser-la-base` obligatoire), en une transaction |
 | `deploy/reports.sh` | Signalements : `ssh -i ~/.ssh/rope_upcloud rope@<IP> ROPE/deploy/reports.sh` (à traiter), `… tous`, `… traiter <id>`, `… suspendre <compte>`, `… lever <compte>`, `… suspendus` |
 
-Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.localhost`, `SITE_DOMAIN=localhost`, `LOG_DRIVER=json-file` (journald n'existe pas sous Docker Desktop), projet `-p rope-smoke`.
+Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.localhost`, `SITE_DOMAIN=localhost`, `SITE_DIR=$HOME/Twake/dossier-soumission/site` (le dossier n'est plus dans le projet), `LOG_DRIVER=json-file` (journald n'existe pas sous Docker Desktop), projet `-p rope-smoke`.
 
 ## Mise en ligne, pas à pas
 
@@ -72,7 +72,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 - Les numéros listés se connectent avec leur code fixe ; tout autre numéro reçoit une erreur (l'envoi du SMS échoue) : personne d'autre ne peut créer de compte.
 - Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
 - **Passage à SMSBOX** : à faire à l'ouverture, pas avant. Dès que la clé est là, **tout numéro belge peut créer un compte**.
-  1. Politique de confidentialité (FR et EN) et `docs/RGPD.md` : SMSBOX à la place d'Infobip, Belgique, 13 mois. Publier avant le premier SMS.
+  1. Publier le site : la politique de confidentialité (FR et EN) y cite SMSBOX, la Belgique et les 13 mois. À faire avant le premier SMS envoyé à un utilisateur.
   2. Clé dans *Settings → API* chez SMSBOX : service **SMS** seulement, adresse IP du serveur.
   3. Dans `.env.production` : `SMSBOX_API_KEY=…`, `SMS_SENDERS=+32:ROPE` (la Belgique seule ; le nom n'y est pas utilisé, SMSBOX met son 8xxx), `SMS_MAX_PER_DAY=50` tant que le crédit est petit (250 crédits = environ 156 SMS). Les lignes `INFOBIP_*` ne servent plus.
   4. Même commande `up -d`, puis un essai avec un numéro absent de `REVIEW_ACCOUNTS`. En cas d'échec : `logs backend | grep "SMS refusé"`, le `code` est expliqué dans la [documentation](https://www.smsbox.be/en/api-documentation/reference) (10 = plus de crédit, 4 = clé refusée).

@@ -16,7 +16,7 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 - **Groupes** : serveur et site en ligne depuis le 25/12 (`23265efa`), **pas encore essayés sur de vrais iPhone**. Le build iPhone lancé le 25/12 à 19 h 30 (`c4b9c8ba`) les contient, avec le bouton ＋ et la recherche générale. Il ne s'installe que sur les 2 premiers : pour le 3ᵉ, l'enregistrer puis refaire un build (voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md), « Ajouter un testeur »). On ne peut ajouter à un groupe que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
 - **iOS** : build interne (profil `preview`) pour 2 iPhone (un 3ᵉ à venir), à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
-- **Avant l'ouverture au public** : SMSBOX (intégré, jamais essayé avec une vraie clé ; Infobip en secours), Belgique seule, voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md) « Passage à SMSBOX » ; `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
+- **Avant l'ouverture au public** : SMSBOX (intégré, jamais essayé avec une vraie clé ; Infobip abandonné le 25/12, son code reste), Belgique seule, voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md) « Passage à SMSBOX » ; `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
 
 ## Commandes
 
@@ -74,7 +74,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - Ne rien publier (site, stores, serveur) sans l'accord de l'utilisateur.
 
 **Textes publics**
-- Dire « vos données restent dans l'UE », jamais « 100 % européenne » : les notifications passent par les États-Unis (sans contenu) et l'assistance d'Infobip peut accéder aux SMS depuis hors UE.
+- Dire « vos données restent dans l'UE », jamais « 100 % européenne » : les notifications passent par les États-Unis (sans contenu). Dire « nos serveurs ne stockent jamais votre numéro en clair », jamais « votre numéro n'est jamais stocké en clair » : SMSBOX le garde 13 mois.
 - Une fonctionnalité qui touche aux données change aussi : politique de confidentialité (FR et EN), fiches et déclarations des stores, `docs/RGPD.md`.
 
 **Interface**

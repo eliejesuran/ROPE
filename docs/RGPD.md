@@ -68,10 +68,10 @@ Particulier résidant en Belgique, sans activité commerciale. Contact : privacy
 | Sous-traitant | Pays | Rôle | Garanties |
 |---|---|---|---|
 | UpCloud Oy (Finlande) | 🇩🇪 UE (serveur à Francfort, Allemagne) | Hébergement serveur et base de données | DPA intégré aux CGU d'UpCloud, ISO 27001, sous-traitants = filiales à 100 % |
-| Infobip Ltd (Royaume-Uni, pays adéquat) | 🇪🇺 UE par défaut (centres de données de l'UE) ; son assistance peut y accéder depuis d'autres pays | Envoi des SMS de code | DPA intégré aux conditions d'Infobip ; région UE verrouillée demandée par écrit |
+| JAAN BV, service SMSBOX (Belgique) | 🇧🇪 Belgique (centres de Diegem et Zelzate) | Envoi des SMS de code : numéro et texte du SMS, gardés 13 mois puis 30 jours dans ses sauvegardes (moins sur demande) | [DPA](https://www.smsbox.be/en/data-processing-agreement) intégré aux conditions ; SMS vers l'EEE remis par des opérateurs de l'EEE. Pas encore activé : aucun SMS envoyé à ce jour |
 | Expo | 🇺🇸 États-Unis | Acheminement des notifications push (jeton d'appareil, texte générique, identifiant technique de conversation, nombre de messages non lus ; aucun contenu) | Certification Data Privacy Framework UE–États-Unis |
 
-Messages, clés et numéros (hachés) restent dans l'UE ; les services utilisés sont choisis dans l'UE autant que possible. Transferts hors UE possibles : ceux du tableau (accès de l'assistance d'Infobip, notifications push via Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
+Messages, clés et numéros (hachés) restent dans l'UE ; les services utilisés sont choisis dans l'UE autant que possible. Transferts hors UE possibles : les notifications push (Expo, Apple et Google), comme l'indique la politique de confidentialité (`dossier-soumission/legal/`).
 
 ---
 

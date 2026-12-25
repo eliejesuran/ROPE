@@ -138,7 +138,7 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
               }
             </TouchableOpacity>
             <Text style={styles.hint}>
-              Nous ne stockons jamais votre numéro en clair.{'\n'}
+              Nos serveurs ne stockent jamais votre numéro en clair.{'\n'}
               Conformité RGPD garantie. Hébergé en UE.
             </Text>
           </>
