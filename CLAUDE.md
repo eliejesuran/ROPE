@@ -13,8 +13,8 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 
 - **Production** : API `https://api.ropeapp.eu`, site `https://ropeapp.eu`. Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` se connectent, aucun SMS envoyé.
 - **Messages cachés** : une app d'avant cette version affiche « demande une version plus récente » à la place. Mettre à jour **les deux** iPhone, après le serveur (nouvelle route `peek` : sans elle, la liste dit seulement « Nouveau message »).
-- **Groupes** : écrits et essayés en local le 25/12, **pas encore en ligne**. Ordre : sauvegarde, serveur (les tables se créent seules), site (politique de confidentialité), puis build pour les deux iPhone. On ne peut ajouter que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
-- **iOS** : build interne (profil `preview`) pour 2 iPhone, à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
+- **Groupes** : serveur et site en ligne depuis le 25/12 (`23265efa`), **pas encore dans un build iPhone** : le prochain attend l'enregistrement d'un 3ᵉ iPhone (voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md), « Ajouter un testeur »). On ne peut ajouter à un groupe que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
+- **iOS** : build interne (profil `preview`) pour 2 iPhone (un 3ᵉ à venir), à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
 - **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
 

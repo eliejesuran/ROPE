@@ -73,6 +73,14 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 - Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
 - Passage à Infobip (pas à pas : `00-MISE-EN-LIGNE.md` du dossier de soumission) : vraie URL et vraie clé, `SMS_SENDERS`, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et demander la région UE verrouillée (checklist sécurité, ligne DPA).
 
+### Ajouter un testeur
+
+Deux choses sans lien entre elles : le numéro sur le serveur (droit de se connecter), et l'iPhone chez Apple (droit d'installer l'app).
+
+1. **iPhone** : `cd mobile && npx eas-cli device:create` → « Website » → ouvrir le lien dans Safari **sur cet iPhone**, installer le profil. À faire **avant** le build : la liste des appareils est figée dedans.
+2. **Build**, dans un terminal, sans `--non-interactive` : `npx eas-cli build --profile preview --platform ios`. Se connecter à Apple et cocher **tous** les iPhone : c'est ce qui refait le profil d'installation. File d'attente constatée le 25/12 : environ 3 h.
+3. **Serveur** : ajouter `,+numéro:code` à la fin de `REVIEW_ACCOUNTS` dans `.env.production` (sans espace, 6 chiffres au hasard), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. Modifier le fichier ne suffit pas : il n'est lu qu'au démarrage.
+
 ## Sauvegardes
 
 Chaque nuit, `deploy/backup.sh` exporte la base et `.env.production` (sans `SERVER_PEPPER`, une base restaurée ne retrouve aucun compte), les chiffre avec **age** vers une clé publique, et garde 14 jours de sauvegardes dans `~/backups`. La clé privée reste sur le Mac : qui prend le serveur ne peut pas lire les sauvegardes. Rien n'est écrit en clair sur le disque. La politique de confidentialité annonce ces 14 jours (section 6). Les photos et vocaux en attente (`media`, `media_waiting`) n'y sont pas : ces tables sont restaurées vides, et un fichier pas encore reçu est perdu pour son destinataire.
