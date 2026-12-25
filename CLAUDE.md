@@ -15,7 +15,7 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 - **Photos, vocaux, réponses** : une app d'avant cette version affiche du JSON brut à la place. Mettre à jour **les deux** iPhone, après le serveur.
 - **iOS** : build interne (profil `preview`) pour 2 iPhone, à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
-- **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), `REVIEW_ACCOUNTS` vidé après la revue. Visuels du site et des stores à refaire (`~/Twake/dossier-soumission/visuels/`) : ils montrent l'ancienne présentation, ses messages à gauche.
+- **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
 
 ## Commandes
 
@@ -79,7 +79,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `Alert` : 3 boutons au plus sur Android. Au-delà : `components/Sheet.tsx`. Pas deux `Modal` à la suite sur iOS : changer le contenu de la même feuille.
 - Ses propres bulles sont à **droite**, celles du contact à gauche (inversé le 24/12, demande de l'utilisateur).
 - Ne pas écrire « Double Ratchet » dans l'app : « Chiffré de bout en bout » suffit.
-- « Ajouter par numéro » est caché au-dessus de la liste, découvert en tirant (`contentOffset`, `snapToOffsets`) : voulu.
+- « Ajouter par numéro » est caché au-dessus de la liste, découvert en tirant : voulu. `contentOffset` seul ne suffit pas sur iOS, la position est redonnée après la mesure (bug 44).
 - `ChatScreen` : la liste est mémoïsée (`messageList`), taper ne la redessine pas. Tout nouvel état lu par `renderMessage` va dans ses dépendances.
 
 **Git** : commits en français, sans `Co-Authored-By`.
@@ -103,7 +103,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 
 ## À faire : bugs ouverts
 
-Aucun bug grave connu. Corrigés le 24/12 : [HISTORIQUE.md](docs/HISTORIQUE.md), bugs 27 à 39.
+Aucun bug grave connu. Corrigés le 24/12 : [HISTORIQUE.md](docs/HISTORIQUE.md), bugs 27 à 44.
 
 | Priorité | Bug | Piste |
 |---|---|---|

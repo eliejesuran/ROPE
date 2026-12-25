@@ -78,6 +78,15 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
   // « Ajouter par numéro » attend au-dessus de la liste : tirer un peu le
   // découvre, tirer plus met à jour. Sans conversation, il reste affiché.
   const hiding = conversations.length > 0;
+  // iOS réutilise d'anciennes listes et ignore souvent `contentOffset` : la
+  // position est redonnée une fois la liste mesurée, tant qu'on n'y a pas touché.
+  const touched = useRef(false);
+  useEffect(() => { touched.current = false; }, [hiding]);
+  useEffect(() => {
+    if (hiding && listHeight > 0 && !touched.current) {
+      listRef.current?.scrollToOffset({ offset: addBar, animated: false });
+    }
+  }, [hiding, listHeight, addBar]);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -275,6 +284,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         renderItem={renderItem}
         keyboardShouldPersistTaps="handled"
         contentOffset={{ x: 0, y: hiding ? ADD_BAR : 0 }}
+        onScrollBeginDrag={() => { touched.current = true; }}
         contentContainerStyle={hiding && { minHeight: (listHeight || window.height) + addBar }}
         onLayout={e => setListHeight(e.nativeEvent.layout.height)}
         snapToOffsets={hiding ? [0, addBar] : undefined}
