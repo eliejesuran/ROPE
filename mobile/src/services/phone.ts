@@ -12,14 +12,16 @@ const SHORT_CODES = new Set([
   '66', '81', '82', '84', '86', '90', '91', '92', '93', '94', '95', '98',
 ]);
 
-// Indicatif selon la région du téléphone (Europe, Amérique du Nord). Absents, car
-// leur préfixe national n'est pas un simple 0 : Hongrie (06), Lituanie (8).
+// Indicatif selon la région du téléphone (Europe, Amérique du Nord, et les autres
+// pays ouverts). Absents, car leur préfixe national n'est pas un simple 0 : Hongrie
+// (06), Lituanie (8). Absents aussi : les pays à numéros de 7 chiffres ou moins.
 const REGIONS: Record<string, string> = {
   BE: '32', FR: '33', LU: '352', NL: '31', DE: '49', AT: '43', CH: '41', LI: '423', MC: '377',
   ES: '34', PT: '351', IT: '39', GR: '30', CY: '357', MT: '356', GB: '44', IE: '353',
   DK: '45', SE: '46', NO: '47', FI: '358', IS: '354', EE: '372', LV: '371',
   PL: '48', CZ: '420', SK: '421', SI: '386', HR: '385', RO: '40', BG: '359',
   US: '1', CA: '1',
+  IL: '972', IN: '91', BH: '973', MO: '853',
 };
 
 const E164 = /^\+[1-9]\d{6,14}$/;
