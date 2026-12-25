@@ -63,7 +63,8 @@ Les **deux** iPhone doivent avoir la nouvelle version : l'ancienne affiche un te
 7. Refuser le micro (Réglages → ROPE) → l'app l'explique et propose d'ouvrir les réglages
 8. Appel téléphonique pendant un enregistrement → l'app ne plante pas
 9. 📷 → « Prendre une photo » → iOS demande l'appareil photo la première fois → prendre, valider → la photo est prête à partir, et absente de la galerie. Refuser → l'app propose d'ouvrir les réglages. **Impossible au simulateur**, qui n'a pas d'appareil photo
-10. Toucher le champ de texte → 📷 et 🎤 disparaissent, ↑ reste. Fermer le clavier, champ vide → ils reviennent
+10. Toucher le champ de texte → 📷 et 🎤 restent. Première lettre → ils disparaissent, ↑ arrive. Tout effacer, ou envoyer → ils reviennent. Toucher ↑ deux fois très vite → un seul message, pas d'enregistrement
+11. Envoyer « Voir https://ropeapp.eu/cgu.html, et www.ropeapp.eu. » → deux adresses soulignées, sans la virgule ni le point. Toucher → la page s'ouvre dans le navigateur. Appui long sur une adresse → menu du message ; glisser → réponse, sans ouvrir la page
 
 Au simulateur : au premier enregistrement, macOS demande d'autoriser le micro du Mac. Tant qu'on n'a pas répondu, tous les modules Expo de l'app attendent (rien ne s'enregistre plus).
 

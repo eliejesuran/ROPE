@@ -23,12 +23,12 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 docker compose up -d && curl http://localhost:3000/health      # backend local, OTP 123456
 cd mobile && npx expo start --dev-client                       # adresse du backend déduite de Metro, port 3000
 cd backend && npm test                                         # 288 tests, ~1 min. ⚠ vide la base locale
-cd mobile && npx jest && npx tsc --noEmit                      # 501 tests + types
+cd mobile && npx jest && npx tsc --noEmit                      # 534 tests + types
 cd mobile && npx expo-doctor                                   # après tout changement de dépendance, puis ouvrir l'app
 ```
 
 - Lancer les quatre vérifications en parallèle, dans un seul appel. Tests backend plus rapides (30 s) et sans vider la base locale : trois lots sur des bases à part (`unread contacts auth sms session limits` · `bugsConnus messages.test suspension keys health push` · `account moderation cron config crypto security media clientKey`), `TEST_DB=rope_test_1 TEST_REDIS_DB=1 npx jest --runInBand --forceExit <fichiers>` (`docker exec rope_postgres createdb -U rope_user rope_test_1` la première fois). Deux lots ne partagent jamais une base ; `*.unit.test.js` n'en ont pas besoin.
-- Contact de test qui répond tout seul : `ROPE_BOT=1 npx jest src/__tests__/devBot.test.ts --testTimeout=99999999` (compte `+32499000099`, options en tête du fichier). Il répond en citant, renvoie les photos et vocaux reçus, répond caché à un message caché ou à « caché », en envoie sur « photo » ou « vocal » (`ROPE_BOT_PHOTO`, `ROPE_BOT_VOICE`). Bout en bout réel : `ROPE_LIVE=1 npx jest src/__tests__/live.test.ts`.
+- Contact de test qui répond tout seul : `ROPE_BOT=1 npx jest src/__tests__/devBot.test.ts --testTimeout=99999999` (compte `+32499000099`, options en tête du fichier). Il répond en citant, renvoie les photos et vocaux reçus, répond caché à un message caché ou à « caché », en envoie sur « photo » ou « vocal » (`ROPE_BOT_PHOTO`, `ROPE_BOT_VOICE`), et une adresse web sur « lien ». Bout en bout réel : `ROPE_LIVE=1 npx jest src/__tests__/live.test.ts`.
 - `Cannot find module` côté backend après un `npm install` : `docker compose rm -sf backend && docker compose up -d backend` (volume anonyme `/app/node_modules`).
 - `EXPO_PUBLIC_API_URL` dans `mobile/.env` : seulement pour un backend distant, puis `expo start --clear`.
 - Module natif ajouté ou mis à jour : simulateur = `cd mobile/ios && LANG=en_US.UTF-8 pod install` puis recompiler ; iPhone = nouveau `eas build`. `expo prebuild` réécrit les scripts `ios`/`android` de `package.json` : les remettre à `expo start --ios/--android`.
@@ -81,6 +81,8 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `Alert` : 3 boutons au plus sur Android. Au-delà : `components/Sheet.tsx`. Pas deux `Modal` à la suite sur iOS : changer le contenu de la même feuille. Galerie, appareil photo : ouverts une fois la feuille refermée (`onClosed`), sinon iOS refuse en silence.
 - Glisser une ligne : `components/SwipeRow.tsx`. Le geste n'est jamais le seul moyen (appui long, action VoiceOver).
 - Ses propres bulles sont à **droite**, celles du contact à gauche (inversé le 24/12, demande de l'utilisateur).
+- 📷 et 🎤 s'effacent à la **première lettre**, pas au toucher du champ, et reviennent quand il est vide (demande de l'utilisateur).
+- Adresse web dans un message : `LinkedText`. `http(s)` seulement, et le lien ouvre toujours l'adresse que l'on voit. Un `Text` touchable garde les touchers pour lui : lui redonner l'appui long de la bulle.
 - Ne pas écrire « Double Ratchet » dans l'app : « Chiffré de bout en bout » suffit.
 - « Ajouter par numéro » est caché au-dessus de la liste, découvert en tirant : voulu. `contentOffset` seul ne suffit pas sur iOS, la position est redonnée après la mesure (bug 44).
 - `ChatScreen` : la liste est mémoïsée (`messageList`), taper ne la redessine pas. Tout nouvel état lu par `renderMessage` va dans ses dépendances.
@@ -96,9 +98,9 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `__tests__/bugsConnus.test.js` : bugs trouvés, tous corrigés. Un nouveau bug s'y écrit en `test.failing` (rouge = corrigé, passer en `test`)
 
 **Mobile (`mobile/`)** : `App.tsx` (écrans `conversations | profile | chat`, question du nom, notification touchée)
-- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `ProfileScreen` · `src/components/` : `Sheet`, `SwipeRow`, `Stars`, `OfflineBanner`, `MessageSearch`, `Photo`, `VoiceRecorder`, `VoiceBubble`, `Waveform`, `QuoteView`, `useKeyboardOpen`
+- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `ProfileScreen` · `src/components/` : `Sheet`, `SwipeRow`, `Stars`, `OfflineBanner`, `MessageSearch`, `Photo`, `VoiceRecorder`, `VoiceBubble`, `Waveform`, `QuoteView`, `LinkedText`, `useKeyboardOpen`
 - Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `inbox.ts` (déchiffrement partagé, aperçus de la liste), `outbox.ts` (file d'envoi, renvois), `connection.ts` (en ligne ou non), `composer.ts` (correction automatique à l'envoi), `search.ts` (recherche locale), `socket.ts`
-- Contenu : `content.ts` (texte, photo, vocal, citation, caché), `photos.ts` (galerie, appareil photo, réduction), `voice.ts` et `levels.ts` (micro, lecture), `mediaFiles.ts` (chiffrement, fichiers), `media.ts` (aller-retour serveur, cache)
+- Contenu : `content.ts` (texte, photo, vocal, citation, caché), `links.ts` (adresses web reconnues à l'affichage, ouverture), `photos.ts` (galerie, appareil photo, réduction), `voice.ts` et `levels.ts` (micro, lecture), `mediaFiles.ts` (chiffrement, fichiers), `media.ts` (aller-retour serveur, cache)
 - Contacts : `contact.ts` (nom affiché : surnom > carnet > profil > numéro), `contactBook.ts` (surnoms, carnet), `phonebook.ts` (synchronisation), `phone.ts` (format E.164), `region.ts` (pays du téléphone), `affinity.ts` (étoiles)
 - Socle : `api.ts`, `authContext.tsx`, `login.ts` (connexion, compte d'un autre, app réinstallée), `config.ts`, `secureFiles.ts`, `prefs.ts`, `theme.ts`, `dates.ts` (liste, séparateurs de jour), `legal.ts`, `dataExport.ts`, `conversationCache.ts` (liste : serveur, copie hors ligne, pastille, marques « non lue »), `unread.ts` (pastille, textes), `upkeep.ts` (jeton et clés renouvelés, une fois par jour)
 
@@ -126,19 +128,22 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | 1 | État du message : reçu, lu | M | « En attente » et « Non envoyé » existent (`outbox`) ; manque ce qui se passe chez le contact. `delivered_at` veut dire aujourd'hui « conversation ouverte », pas « arrivé sur le téléphone » : à séparer sans fausser les non lus |
 | **2. Juste après** | | | |
 | 2 | **Avis vocal à l'équipe de développement** | M | Voir ci-dessous |
-| 3 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
-| 4 | Verrouillage Face ID, aperçu masqué dans le sélecteur d'apps | S | Cohérent avec la promesse de confidentialité |
-| 5 | Couper le son d'une conversation ; accusés de lecture désactivables | S | |
-| 6 | Photos, suite : enregistrer une photo reçue, vidéos et documents | M | Galerie et appareil photo existent. Vidéos : 5 Mo par fichier ne suffisent pas, passer à UpCloud Object Storage (UE) |
+| 3 | **Aperçu d'un lien** (titre, image de la page) | M | Les adresses sont déjà cliquables (`links.ts`). Voir ci-dessous |
+| 4 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
+| 5 | Verrouillage Face ID, aperçu masqué dans le sélecteur d'apps | S | Cohérent avec la promesse de confidentialité |
+| 6 | Couper le son d'une conversation ; accusés de lecture désactivables | S | |
+| 7 | Photos, suite : enregistrer une photo reçue, vidéos et documents | M | Galerie et appareil photo existent. Vidéos : 5 Mo par fichier ne suffisent pas, passer à UpCloud Object Storage (UE) |
 | **3. Plus tard** | | | |
-| 7 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)`. Transférer aussi les fichiers `media/` |
-| 8 | Version ordinateur | L | Voir ci-dessous ; après le n° 7 |
-| 9 | Recherche dans toutes les conversations | S | La recherche actuelle porte sur une conversation (`search.ts`) |
-| 10 | Groupes | L | Chiffrement de groupe à choisir |
-| 11 | App en néerlandais et en anglais | M | |
-| 12 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
+| 8 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)`. Transférer aussi les fichiers `media/` |
+| 9 | Version ordinateur | L | Voir ci-dessous ; après le n° 8 |
+| 10 | Recherche dans toutes les conversations | S | La recherche actuelle porte sur une conversation (`search.ts`) |
+| 11 | Groupes | L | Chiffrement de groupe à choisir |
+| 12 | App en néerlandais et en anglais | M | |
+| 13 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
 
 **Avis vocal (n° 2), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. L'enregistreur existe (`VoiceRecorder`). À prévoir : politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.
+
+**Aperçu d'un lien (n° 3), proposition** : titre, site et petite image, préparés par le téléphone de **l'expéditeur** et envoyés dans le message chiffré. Jamais par le serveur (il verrait l'adresse), ni par le téléphone qui reçoit (le site aurait son adresse IP sans qu'il ait rien touché). Champ facultatif du contenu `text` (`content.ts`) : une app d'avant l'ignore et montre le texte. L'aperçu vient du téléphone d'un autre, il peut mentir : toujours afficher le vrai domaine, tiré du lien. Pas de page lisible (hors ligne, délai, connexion exigée) : lien simple, l'envoi n'attend pas. Rien dans la liste ni dans les citations. À trancher : actif d'office ou à activer dans les réglages (conseillé : le site visité voit l'adresse IP de l'expéditeur), et image dans le message ou par `media`. À prévoir : politique de confidentialité, déclarations des stores, `docs/RGPD.md`.
 
 ### Version ordinateur : évaluation (24/12/2026)
 
@@ -147,11 +152,11 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | Voie | Difficulté | Résultat |
 |---|---|---|
 | App iPhone telle quelle, sur un Mac à puce Apple (non essayé) | Facile (S) | Peu utile : il faut un **autre** numéro. Avec le même, le Mac prend la place du téléphone |
-| Même compte sur les deux | **Difficile (L)** | Multi-appareils d'abord (n° 7), qui sert aussi au changement de téléphone |
-| App ordinateur (Electron ou Tauri), une fois le n° 7 fait | Compliqué (M) | Interface large, stockage protégé, installation et mises à jour sur Mac et Windows |
+| Même compte sur les deux | **Difficile (L)** | Multi-appareils d'abord (n° 8), qui sert aussi au changement de téléphone |
+| App ordinateur (Electron ou Tauri), une fois le n° 8 fait | Compliqué (M) | Interface large, stockage protégé, installation et mises à jour sur Mac et Windows |
 | Page web | À éviter | Le serveur fournirait le code qui chiffre : la promesse de bout en bout ne tiendrait plus |
 
-Ce qui bloque, à refaire avec le n° 7 :
+Ce qui bloque, à refaire avec le n° 8 :
 - **Clés** : `device_keys` a `user_id` pour clé primaire. Se connecter ailleurs remplace les clés, et le premier appareil ne lit plus rien.
 - **Envoi** : un message est chiffré une fois, pour une session. Il faudrait une copie par appareil du contact, et une par autre appareil à soi.
 - **États** : `delivered_at` et `read_at` sont par message, « en ligne » est par compte. Un ordinateur connecté priverait le téléphone de notifications et de pastille.

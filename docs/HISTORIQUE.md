@@ -106,7 +106,8 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 |---|---|
 | Étoiles obtenues seulement, plus d'étoiles vides (demande de l'utilisateur) | `components/Stars.tsx` |
 | Prendre une photo dans l'app, en plus de la galerie | `photos.ts` (`takePhoto`), `Sheet.tsx` (`onClosed`), `app.json` |
-| 📷 et 🎤 plus petits, absents tant que le champ de texte est actif. Zone tactile gardée à 48 | `ChatScreen.tsx` |
+| 📷 et 🎤 plus petits, effacés à la première lettre et de retour quand le champ est vide (d'abord au toucher du champ, changé le jour même). Zone tactile gardée à 48. Le micro reprend la place du bouton ↑ : un double toucher à l'envoi n'enregistre pas | `ChatScreen.tsx` |
+| Adresses `https://`, `http://` et `www.` cliquables dans un message ou une légende, sans rien changer au message envoyé. Laissées en texte : adresse avec `@` avant le domaine (elle ouvrirait un autre site), autres schémas, domaine sans `www.` | `links.ts`, `LinkedText.tsx` |
 | Répondre en glissant un message, à gauche ou à droite | `components/SwipeRow.tsx` |
 | Début du dernier message, en gris, dans la liste des conversations, sans le marquer lu | `inbox.ts`, `backend` : `GET /api/messages/:id/peek` |
 | Message caché : le contact le touche pour le lire, la liste dit seulement « 🙈 Message caché ». Se cumule avec l'éphémère | `content.ts`, `ChatScreen.tsx` |
