@@ -66,7 +66,7 @@ export default function NewGroupScreen({ book, onCreated, onBack }: Props) {
         candidates={candidates}
         chosen={chosen}
         onToggle={toggle}
-        empty="Ajoutez d'abord un contact par son numéro, depuis la liste des conversations."
+        empty="Ajoutez d'abord un contact : bouton ＋ de la liste des conversations."
         header={(
           <View style={styles.form}>
             <Text style={styles.label}>Nom du groupe</Text>

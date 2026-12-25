@@ -38,13 +38,14 @@ interface Props {
   };
   /** Noms donnés aux contacts, déjà lus par la liste : pas de nom qui change à l'ouverture. */
   initialBook?: ContactBook | null;
+  openAt?: string;                                 // message trouvé par la recherche générale
   onBack: () => void;
 }
 
 // 'offline' : pas encore de session, et pas de réseau pour l'établir
 type KeyStatus = 'establishing' | 'ready' | 'offline' | 'error';
 
-export default function ChatScreen({ conversation, initialBook, onBack }: Props) {
+export default function ChatScreen({ conversation, initialBook, openAt, onBack }: Props) {
   const { user } = useAuth();
   const convId = conversation.conversation_id;
   const [book, setBook] = useState<ContactBook | null>(initialBook ?? null);
@@ -430,6 +431,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       send={message => outbox.add({ convId, contactId, ...message })}
       searching={searching}
       onSearchEnd={closeSearch}
+      openAt={openAt}
       banners={<>
         {!contactDeleted && (
           <OfflineBanner text="Pas de connexion. Vos messages partiront dès son retour." />

@@ -28,7 +28,7 @@ import {
 import { askMicrophone, voicePlayer } from '../services/voice';
 import { dayLabel, startsNewDay } from '../services/dates';
 import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
-import { Sheet, SheetAction } from './Sheet';
+import { Sheet, SheetAction, useAfterSheet } from './Sheet';
 import { LinkedText } from './LinkedText';
 import { MessageSearch } from './MessageSearch';
 import { PhotoBubble, PhotoViewer } from './Photo';
@@ -68,6 +68,8 @@ type Row = Message & { content?: Content };
 
 /** Un message garde sa place à l'écran quand le serveur lui donne son identifiant. */
 const rowKey = (m: Message) => m.client_id ?? m.id;
+/** `id` : l'identifiant du message, ou celui qu'il avait avant d'être confirmé. */
+const isMessage = (m: Message, id: string | null) => id !== null && (m.id === id || m.client_id === id);
 
 function formatExpiry(expiresAt: string): string {
   const ms = new Date(expiresAt).getTime() - Date.now();
@@ -131,6 +133,8 @@ interface Props {
   send: (message: { text: string; expiresIn: number | null; mediaId?: string }) => Promise<void>;
   searching: boolean;
   onSearchEnd: () => void;
+  /** Message à montrer à l'ouverture, au lieu du dernier (recherche générale). */
+  openAt?: string;
   /** Feuilles du menu ⋯. */
   children?: React.ReactNode;
 }
@@ -138,7 +142,7 @@ interface Props {
 export function Conversation({
   convId, selfId, title, subtitle, busy, onTitle, menuLabel, onMenu, onBack, banners, messages, pending, loading,
   nameOf, author, onStartReached, autoPhotos = true, readOnly, canWrite, placeholder, hiddenHelp, send,
-  searching, onSearchEnd, children,
+  searching, onSearchEnd, openAt, children,
 }: Props) {
   const styles = useStyles();
   const theme = useTheme();
@@ -161,9 +165,12 @@ export function Conversation({
   const [preparing, setPreparing] = useState(false);
   const [recording, setRecording] = useState(false);
   const [viewing, setViewing] = useState<Extract<Content, { kind: 'photo' }> | null>(null);
-  const [found, setFound] = useState<string | null>(null);   // résultat de recherche, encadré
+  const [found, setFound] = useState(openAt ?? null);       // message cherché, encadré
   const flatListRef = useRef<FlatList>(null);
-  const atBottom = useRef(true);                   // l'utilisateur n'est pas remonté dans l'historique
+  // Message cherché : il reste à l'écran quoi qu'il arrive autour (photos qui
+  // se chargent, messages reçus), tant qu'on ne touche pas à la conversation
+  const goingTo = useRef(openAt ?? null);
+  const atBottom = useRef(!openAt);                // l'utilisateur n'est pas remonté dans l'historique
   const dragged = useRef(false);                   // défilement dû au doigt, pas à l'app
   const lastRow = useRef<string | undefined>(undefined);
   const echoGuard = useRef(createEchoGuard()).current;
@@ -199,6 +206,7 @@ export function Conversation({
   useEffect(() => {
     if (searching) return;
     const sub = Keyboard.addListener('keyboardDidShow', () => {
+      goingTo.current = null;
       scrollToBottom(true);
     });
     return () => sub.remove();
@@ -253,6 +261,7 @@ export function Conversation({
 
   const enqueue = async (content: Exclude<Content, { kind: 'unknown' }>, media?: MediaRef) => {
     atBottom.current = true;
+    goingTo.current = null;
     try {
       await send({
         mediaId: media?.id,
@@ -283,18 +292,7 @@ export function Conversation({
     return replyTo ? { quote: replyTo } : {};
   };
 
-  // iOS n'ouvre ni galerie ni appareil photo tant que la feuille n'est pas refermée
-  const afterSheet = useRef<(() => void) | null>(null);
-  const closeSheetThen = (action: () => void) => {
-    setSheetOpen(false);
-    if (Platform.OS === 'ios') afterSheet.current = action;
-    else action();
-  };
-  const handleSheetClosed = () => {
-    const action = afterSheet.current;
-    afterSheet.current = null;
-    action?.();
-  };
+  const { closeThen: closeSheetThen, onClosed: handleSheetClosed } = useAfterSheet(() => setSheetOpen(false));
 
   const addPhotos = async (pick: () => ReturnType<typeof pickPhotos>) => {
     try {
@@ -373,6 +371,8 @@ export function Conversation({
   ].map((m: Message) => ({
     ...m, content: m.error || m.plaintext === undefined ? undefined : decodeContent(m.plaintext),
   })), [messages, pending, tick]);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const rowById = useMemo(() => new Map(rows.map(r => [r.id, r])), [rows]);
 
   // La vue native, et pas FlatList.scrollToEnd : celle-ci vise la fin d'après
@@ -389,9 +389,11 @@ export function Conversation({
   const handleContentSizeChange = () => {
     const last = rows.length ? rowKey(rows[rows.length - 1]) : undefined;
     const added = last !== lastRow.current;
-    // Une page plus ancienne ajoutée en haut ne ramène pas en bas
-    if (added || atBottom.current) scrollToBottom(added && lastRow.current !== undefined);
+    const opening = lastRow.current === undefined;
     lastRow.current = last;
+    if (scrollToFound()) return;
+    // Une page plus ancienne ajoutée en haut ne ramène pas en bas
+    if (added || atBottom.current) scrollToBottom(added && !opening);
   };
 
   const handleScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -441,13 +443,18 @@ export function Conversation({
   const showFound = (item: Message) => {
     Keyboard.dismiss();
     onSearchEnd();
-    setFound(rowKey(item));
-    atBottom.current = false;
-    scrollToRow(rows.findIndex(m => rowKey(m) === rowKey(item)));
+    setFound(item.id);
+    goingTo.current = item.id;
+    scrollToFound();
   };
 
-  const scrollToRow = (index: number) => {
-    if (index >= 0) flatListRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+  /** Faux s'il n'y a pas de message cherché, ou s'il n'est pas (encore) là. */
+  const scrollToFound = (): boolean => {
+    const index = rowsRef.current.findIndex(m => isMessage(m, goingTo.current));
+    if (index < 0) return false;
+    atBottom.current = false;
+    flatListRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    return true;
   };
 
   const renderQuote = (quote: Quote, trusted: boolean, onLongPress?: () => void) => {
@@ -484,7 +491,7 @@ export function Conversation({
     const bubble = (
       <View style={[
         styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs,
-        rowKey(item) === found && styles.bubbleFound,
+        isMessage(item, found) && styles.bubbleFound,
       ]}>
         {by && (
           <Text style={[styles.author, { color: by.color }]} numberOfLines={1}>
@@ -592,16 +599,17 @@ export function Conversation({
       onScrollBeginDrag={() => {
         dragged.current = true;
         atBottom.current = false;
+        goingTo.current = null;
         setFound(null);
       }}
       onScrollToIndexFailed={({ index, averageItemLength }) => {
         // Bulle pas encore mesurée : s'en approcher, puis viser juste
         flatListRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
-        setTimeout(() => scrollToRow(index), 100);
+        setTimeout(scrollToFound, 100);
       }}
       onScrollEndDrag={handleScrollEnd}
       onMomentumScrollEnd={handleScrollEnd}
-      onScrollToTop={() => { atBottom.current = false; }}
+      onScrollToTop={() => { atBottom.current = false; goingTo.current = null; }}
       onStartReached={onStartReached}
       onStartReachedThreshold={0.1}
       maintainVisibleContentPosition={{ minIndexForVisible: 0 }}

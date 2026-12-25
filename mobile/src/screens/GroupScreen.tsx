@@ -27,10 +27,11 @@ import GroupInfoScreen, { AddMembersScreen } from './GroupInfoScreen';
 interface Props {
   groupId: string;
   initialBook?: ContactBook | null;
+  openAt?: string;                         // message trouvé par la recherche générale
   onBack: () => void;
 }
 
-export default function GroupScreen({ groupId, initialBook, onBack }: Props) {
+export default function GroupScreen({ groupId, initialBook, openAt, onBack }: Props) {
   const { user } = useAuth();
   const selfId = user!.id;
   const theme = useTheme();
@@ -145,6 +146,7 @@ export default function GroupScreen({ groupId, initialBook, onBack }: Props) {
           send={message => outbox.add({ convId: groupId, contactId: '', group: true, ...message })}
           searching={searching}
           onSearchEnd={closeSearch}
+          openAt={openAt}
           banners={group.left
             ? <StatusBanner kind="warn">Vous ne faites plus partie de ce groupe. Vous pouvez relire ses messages.</StatusBanner>
             : <OfflineBanner text="Pas de connexion. Vos messages partiront dès son retour." />}

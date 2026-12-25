@@ -1,6 +1,6 @@
 /**
- * Recherche dans une conversation, par-dessus l'écran. Toucher un résultat
- * ramène au message dans la conversation.
+ * Recherche de messages, par-dessus l'écran : dans une conversation, ou dans
+ * toutes (SearchEverywhere). Toucher un résultat ramène au message.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -21,16 +21,23 @@ interface Found {
 
 interface Props<T extends Found> {
   messages: T[];
+  /** Messages pas encore lus sur le téléphone : ne pas dire « aucun ». */
+  loading?: boolean;
+  label?: string;
+  /** Recherche à reprendre, au retour d'un résultat. */
+  initialQuery?: string;
   authorOf: (message: T) => string;
-  onPick: (message: T) => void;
+  onPick: (message: T, query: string) => void;
   onClose: () => void;
 }
 
-export function MessageSearch<T extends Found>({ messages, authorOf, onPick, onClose }: Props<T>) {
+export function MessageSearch<T extends Found>({
+  messages, loading, label = 'Rechercher un message', initialQuery = '', authorOf, onPick, onClose,
+}: Props<T>) {
   const styles = useStyles();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const results = useMemo(() => searchMessages(messages, query), [messages, query]);
 
   // Bouton retour d'Android : fermer la recherche, pas la conversation
@@ -46,13 +53,13 @@ export function MessageSearch<T extends Found>({ messages, authorOf, onPick, onC
           style={styles.input}
           value={query}
           onChangeText={setQuery}
-          placeholder="Rechercher un message"
+          placeholder={label}
           placeholderTextColor={theme.textFaint}
-          autoFocus
+          autoFocus={!initialQuery}            // au retour, les résultats plutôt que le clavier
           autoCorrect={false}
           returnKeyType="search"
           clearButtonMode="while-editing"
-          accessibilityLabel="Rechercher un message"
+          accessibilityLabel={label}
         />
         <TouchableOpacity style={styles.close} onPress={onClose} accessibilityRole="button">
           <Text style={styles.closeText}>Fermer</Text>
@@ -66,7 +73,7 @@ export function MessageSearch<T extends Found>({ messages, authorOf, onPick, onC
         keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets
         renderItem={({ item }) => (
-          <TouchableOpacity style={styles.item} onPress={() => onPick(item)} accessibilityRole="button">
+          <TouchableOpacity style={styles.item} onPress={() => onPick(item, query)} accessibilityRole="button">
             <View style={styles.itemHead}>
               <Text style={styles.author} numberOfLines={1}>{authorOf(item)}</Text>
               <Text style={styles.date}>{shortDate(item.sent_at)}</Text>
@@ -77,7 +84,7 @@ export function MessageSearch<T extends Found>({ messages, authorOf, onPick, onC
         ListEmptyComponent={
           <Text style={styles.hint}>
             {query.trim()
-              ? 'Aucun message trouvé.'
+              ? (loading ? 'Recherche…' : 'Aucun message trouvé.')
               : 'La recherche se fait sur ce téléphone : ce que vous cherchez n\'est jamais envoyé.'}
           </Text>
         }

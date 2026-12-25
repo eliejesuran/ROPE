@@ -20,12 +20,23 @@ interface Searchable {
   error?: boolean;
 }
 
+// Un texte n'est mis à plat qu'une fois, pas à chaque lettre tapée
+const folded = new WeakMap<object, string>();
+function foldedText(message: Searchable): string {
+  let text = folded.get(message);
+  if (text === undefined) {
+    text = fold(message.plaintext ?? '');
+    folded.set(message, text);
+  }
+  return text;
+}
+
 /** Messages lisibles contenant la recherche, du plus récent au plus ancien. */
 export function searchMessages<T extends Searchable>(messages: T[], query: string): T[] {
   const wanted = fold(query.trim());
   if (!wanted) return [];
   return messages
-    .filter(m => !m.error && m.plaintext !== undefined && fold(m.plaintext).includes(wanted))
+    .filter(m => !m.error && m.plaintext !== undefined && foldedText(m).includes(wanted))
     .reverse();
 }
 

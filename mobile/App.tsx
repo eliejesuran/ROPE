@@ -16,22 +16,27 @@ import GroupScreen from './src/screens/GroupScreen';
 import NewGroupScreen from './src/screens/NewGroupScreen';
 import ProfileScreen, { NameStep } from './src/screens/ProfileScreen';
 
+/** Message choisi dans la recherche générale, et ce qui était cherché : « Retour » y ramène. */
+interface Picked { id: string; query: string }
+
 type Screen =
-  | { name: 'conversations' }
+  | { name: 'conversations'; query?: string }
   | { name: 'profile' }
   | { name: 'newGroup'; book: ContactBook | null }
-  | { name: 'group'; id: string; book: ContactBook | null }
-  | { name: 'chat'; conversation: any; book: ContactBook | null };
+  | { name: 'group'; id: string; book: ContactBook | null; picked?: Picked }
+  | { name: 'chat'; conversation: any; book: ContactBook | null; picked?: Picked };
 
 const HOME: Screen = { name: 'conversations' };
-const screenOf = (conversation: any, book: ContactBook | null): Screen => (conversation.group
-  ? { name: 'group', id: conversation.conversation_id, book } : { name: 'chat', conversation, book });
+const screenOf = (conversation: any, book: ContactBook | null, picked?: Picked): Screen => (conversation.group
+  ? { name: 'group', id: conversation.conversation_id, book, picked } : { name: 'chat', conversation, book, picked });
 
 function AppNavigator() {
   const { user, isLoading } = useAuth();
   const [screen, setScreen] = useState<Screen>(HOME);
   const [askName, setAskName] = useState<boolean | null>(null);   // null : pas encore su
   const goHome = () => setScreen(HOME);
+  const goBack = () => setScreen(prev =>
+    ('picked' in prev && prev.picked ? { name: 'conversations', query: prev.picked.query } : HOME));
 
   // Un nouveau compte se voit proposer un nom, une seule fois
   const userId = user?.id;
@@ -61,7 +66,7 @@ function AppNavigator() {
   const atHome = screen.name === 'conversations';
   useEffect(() => {
     if (atHome) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { goHome(); return true; });
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { goBack(); return true; });
     return () => sub.remove();
   }, [atHome]);
 
@@ -82,7 +87,15 @@ function AppNavigator() {
     );
   }
   if (screen.name === 'group') {
-    return <GroupScreen key={screen.id} groupId={screen.id} initialBook={screen.book} onBack={goHome} />;
+    return (
+      <GroupScreen
+        key={screen.id}
+        groupId={screen.id}
+        initialBook={screen.book}
+        openAt={screen.picked?.id}
+        onBack={goBack}
+      />
+    );
   }
   if (screen.name === 'chat') {
     // `key` : passer d'une conversation à une autre (notification) repart de zéro
@@ -91,13 +104,15 @@ function AppNavigator() {
         key={screen.conversation.conversation_id}
         conversation={screen.conversation}
         initialBook={screen.book}
-        onBack={goHome}
+        openAt={screen.picked?.id}
+        onBack={goBack}
       />
     );
   }
   return (
     <ConversationListScreen
-      onOpenConversation={(conversation, book) => setScreen(screenOf(conversation, book))}
+      initialQuery={screen.query}
+      onOpenConversation={(conversation, book, picked) => setScreen(screenOf(conversation, book, picked))}
       onNewGroup={book => setScreen({ name: 'newGroup', book })}
       onOpenProfile={() => setScreen({ name: 'profile' })}
     />

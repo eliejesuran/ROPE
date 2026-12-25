@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity,
-  RefreshControl, TextInput, Alert, AppState, ActivityIndicator, useWindowDimensions,
+  RefreshControl, Alert, AppState, Keyboard, useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,9 +27,12 @@ import { outbox } from '../services/outbox';
 import { unreadLabel, unreadSpoken } from '../services/unread';
 import { PRIVACY_URL, TERMS_URL } from '../services/legal';
 import { openLink } from '../services/links';
-import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
+import type { AnyMessage } from '../services/searchAll';
+import { makeStyles, useTheme, TOUCH } from '../services/theme';
 import { Stars } from '../components/Stars';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { SearchEverywhere } from '../components/SearchEverywhere';
+import { Sheet, SheetAction, SheetField, useAfterSheet } from '../components/Sheet';
 import { SwipeRow } from '../components/SwipeRow';
 import { useGroups } from '../components/useGroups';
 
@@ -63,16 +66,20 @@ const SORTS: Array<{ value: Prefs['sort']; label: string }> = [
   { value: 'closest', label: '★ Proches' },
 ];
 
-/** Hauteur de la barre « Ajouter par numéro », avant sa mesure exacte. */
-const ADD_BAR = TOUCH + 25;
+/** Hauteur de la barre de recherche, avant sa mesure exacte. */
+const SEARCH_BAR = TOUCH + 25;
+const ADD_BUTTON = 60;
 
 interface Props {
-  onOpenConversation: (conv: Line, book: ContactBook | null) => void;
+  /** Recherche à reprendre, au retour d'un message trouvé. */
+  initialQuery?: string;
+  /** `picked` : message à montrer, et la recherche qui l'a trouvé. */
+  onOpenConversation: (conv: Line, book: ContactBook | null, picked?: { id: string; query: string }) => void;
   onNewGroup: (book: ContactBook | null) => void;
   onOpenProfile: () => void;
 }
 
-export default function ConversationListScreen({ onOpenConversation, onNewGroup, onOpenProfile }: Props) {
+export default function ConversationListScreen({ initialQuery, onOpenConversation, onNewGroup, onOpenProfile }: Props) {
   const { user } = useAuth();
   const styles = useStyles();
   const theme = useTheme();
@@ -80,8 +87,12 @@ export default function ConversationListScreen({ onOpenConversation, onNewGroup,
   const [conversations, setConversations] = useState<Line[]>([]);
   const groups = useGroups();
   const [refreshing, setRefreshing] = useState(false);
-  const [searchPhone, setSearchPhone] = useState('');
-  const [searching, setSearching] = useState(false);
+  const [search, setSearch] = useState(initialQuery ?? null);   // null : fermée ; sinon, ce qu'elle cherche en s'ouvrant
+  // Bouton ＋ : une seule feuille dont le contenu change
+  const [sheet, setSheet] = useState<'choice' | 'number'>('choice');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const attempt = useRef(0);                       // feuille refermée : la réponse n'intéresse plus
   const [offline, setOffline] = useState(false);
   const [book, setBook] = useState<ContactBook | null>(null);
   const [scores, setScores] = useState<Record<string, number>>({});   // conversation_id → score
@@ -91,20 +102,20 @@ export default function ConversationListScreen({ onOpenConversation, onNewGroup,
   const window = useWindowDimensions();
   const listRef = useRef<FlatList>(null);
   const [listHeight, setListHeight] = useState(0);
-  const [addBar, setAddBar] = useState(ADD_BAR);
-  // « Ajouter par numéro » attend au-dessus de la liste : tirer un peu le
-  // découvre, tirer plus met à jour. Sans conversation, il reste affiché.
+  const [searchBar, setSearchBar] = useState(SEARCH_BAR);
+  // La recherche attend au-dessus de la liste : tirer un peu la découvre, tirer
+  // plus met à jour. Sans conversation, il n'y a rien à chercher.
   const hiding = conversations.length > 0;
   // iOS réutilise d'anciennes listes et ignore souvent `contentOffset` : la
   // position est redonnée une fois la liste mesurée, tant qu'on n'y a pas touché.
   const touched = useRef(false);
   useEffect(() => { touched.current = false; }, [hiding]);
-  const hideAddBar = () => {
+  const hideSearchBar = () => {
     if (hiding && listHeight > 0 && !touched.current) {
-      listRef.current?.scrollToOffset({ offset: addBar, animated: false });
+      listRef.current?.scrollToOffset({ offset: searchBar, animated: false });
     }
   };
-  useEffect(hideAddBar, [hiding, listHeight, addBar]);
+  useEffect(hideSearchBar, [hiding, listHeight, searchBar]);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -251,25 +262,36 @@ export default function ConversationListScreen({ onOpenConversation, onNewGroup,
     };
   };
 
-  const handleSearch = async () => {
-    if (!searchPhone.trim()) return;
-    setSearching(true);
+  const openSheet = () => {
+    setSheet('choice');
+    setSheetOpen(true);
+  };
+  const closeSheet = () => {
+    attempt.current++;
+    setAdding(false);
+    setSheetOpen(false);
+  };
+  const { closeThen, onClosed } = useAfterSheet(closeSheet);
+
+  const addByNumber = async (typed: string) => {
+    if (!typed.trim()) return;
+    const mine = ++attempt.current;
+    setAdding(true);
     try {
       // « 0471 23 45 67 » suffit : l'indicatif est celui de l'utilisateur
-      const phone = toE164(searchPhone, await SecureStore.getItemAsync('state_owner_phone'));
+      const phone = toE164(typed, await SecureStore.getItemAsync('state_owner_phone'));
       if (!phone) {
         Alert.alert('Numéro invalide', 'Vérifiez le numéro, par exemple +32 471 23 45 67.');
         return;
       }
       const conv = await findConversation(phone);
-      setConversations(prev =>
-        prev.some(c => c.conversation_id === conv.conversation_id) ? prev : [conv, ...prev]);
-      setSearchPhone('');
+      if (mine === attempt.current) closeThen(() => onOpenConversation(conv, book));
     } catch (err: any) {
+      if (mine !== attempt.current) return;
       if (isTransient(err)) Alert.alert('Erreur', err.message);
       else Alert.alert('Introuvable', 'Ce numéro n\'est pas inscrit sur ROPE.');
     } finally {
-      setSearching(false);
+      if (mine === attempt.current) setAdding(false);
     }
   };
 
@@ -288,9 +310,32 @@ export default function ConversationListScreen({ onOpenConversation, onNewGroup,
       .catch((err: any) => console.warn('[Liste] Marque non enregistrée :', err.message));
   };
 
+  const labelOf = (item: Line) => {
+    if (!item.group) return contactLabel(item, book);
+    const group = groups[item.conversation_id];
+    return group ? groupLabel(group, user!.id, book) : 'Groupe';
+  };
+
+  // ── Recherche dans tous les messages ──────────────────────────────────────
+  const closeSearch = useCallback(() => setSearch(null), []);
+  const lineOf = (m: AnyMessage) => conversations.find(c => c.conversation_id === m.convId);
+  /** « Paul », « Paul · Vous », « Famille · Léa ». */
+  const authorOf = (m: AnyMessage) => {
+    const line = lineOf(m);
+    if (!line) return '';
+    const group = line.group && groups[m.convId];
+    const who = m.sender_id === user!.id ? 'Vous' : group ? memberLabel(group, m.sender_id, book) : '';
+    return who ? `${labelOf(line)} · ${who}` : labelOf(line);
+  };
+  const openFound = (m: AnyMessage, query: string) => {
+    const line = lineOf(m);
+    if (!line) return;
+    Keyboard.dismiss();
+    onOpenConversation(line, book, { id: m.id, query });
+  };
+
   const renderItem = ({ item }: { item: Line }) => {
-    const group = item.group && groups[item.conversation_id];
-    const label = !item.group ? contactLabel(item, book) : group ? groupLabel(group, user!.id, book) : 'Groupe';
+    const label = labelOf(item);
     const deleted = !item.group && item.contact_deleted;
     const count = item.unread_count ?? 0;
     const unread = count > 0 || item.marked_unread;
@@ -360,109 +405,99 @@ export default function ConversationListScreen({ onOpenConversation, onNewGroup,
 
       <OfflineBanner text="Pas de connexion. Vos conversations se mettront à jour à son retour." />
 
-      <FlatList
-        key={hiding ? 'liste' : 'vide'}
-        ref={listRef}
-        data={sorted}
-        extraData={[stars, previews, book, theme, groups]}
-        keyExtractor={(item) => item.conversation_id}
-        renderItem={renderItem}
-        keyboardShouldPersistTaps="handled"
-        contentOffset={{ x: 0, y: hiding ? ADD_BAR : 0 }}
-        onScrollBeginDrag={() => { touched.current = true; }}
-        contentContainerStyle={hiding && { minHeight: (listHeight || window.height) + addBar }}
-        onLayout={e => setListHeight(e.nativeEvent.layout.height)}
-        onContentSizeChange={hideAddBar}
-        snapToOffsets={hiding ? [0, addBar] : undefined}
-        snapToStart={false}
-        snapToEnd={false}
-        ListHeaderComponent={
-          <View>
-            <View style={styles.searchBar} onLayout={e => setAddBar(e.nativeEvent.layout.height)}>
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Ajouter par numéro"
-                placeholderTextColor={theme.textFaint}
-                keyboardType="phone-pad"
-                value={searchPhone}
-                onChangeText={setSearchPhone}
-                onSubmitEditing={handleSearch}
-                accessibilityLabel="Numéro du contact à ajouter"
-              />
-              <TouchableOpacity
-                style={[styles.searchBtn, searching && styles.disabled]}
-                onPress={handleSearch}
-                disabled={searching}
-                accessibilityRole="button"
-                accessibilityLabel="Ajouter"
-              >
-                {searching
-                  ? <ActivityIndicator color={theme.onAccent} size="small" />
-                  : <Text style={styles.searchBtnText}>+</Text>}
-              </TouchableOpacity>
-            </View>
-            {conversations.length > 0 && (
-              <View style={styles.sortBar}>
-                {conversations.length > 1 && SORTS.map(o => (
-                  <TouchableOpacity
-                    key={o.value}
-                    style={[styles.sortBtn, sort === o.value && styles.sortBtnOn]}
-                    onPress={() => changeSort(o.value)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: sort === o.value }}
-                  >
-                    <Text style={[styles.sortText, sort === o.value && styles.sortTextOn]}>{o.label}</Text>
-                  </TouchableOpacity>
-                ))}
+      <View style={styles.list}>
+        <FlatList
+          key={hiding ? 'liste' : 'vide'}
+          ref={listRef}
+          data={sorted}
+          extraData={[stars, previews, book, theme, groups]}
+          keyExtractor={(item) => item.conversation_id}
+          renderItem={renderItem}
+          keyboardShouldPersistTaps="handled"
+          contentOffset={{ x: 0, y: hiding ? SEARCH_BAR : 0 }}
+          onScrollBeginDrag={() => { touched.current = true; }}
+          contentContainerStyle={[styles.listContent, hiding && { minHeight: (listHeight || window.height) + searchBar }]}
+          onLayout={e => setListHeight(e.nativeEvent.layout.height)}
+          onContentSizeChange={hideSearchBar}
+          snapToOffsets={hiding ? [0, searchBar] : undefined}
+          snapToStart={false}
+          snapToEnd={false}
+          ListHeaderComponent={conversations.length === 0 ? null : (
+            <View>
+              <View style={styles.searchBar} onLayout={e => setSearchBar(e.nativeEvent.layout.height)}>
                 <TouchableOpacity
-                  style={[styles.sortBtn, styles.newGroup]}
-                  onPress={() => onNewGroup(book)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Nouveau groupe"
+                  style={styles.search}
+                  onPress={() => setSearch('')}
+                  accessibilityRole="search"
+                  accessibilityLabel="Rechercher dans tous les messages"
                 >
-                  <Text style={styles.sortTextOn}>＋ Groupe</Text>
+                  <Text style={styles.searchText}>🔍  Rechercher dans tous les messages</Text>
                 </TouchableOpacity>
               </View>
-            )}
-          </View>
-        }
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={theme.accent} />
-        }
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Text style={styles.emptyText}>
-              {offline ? 'Pas de connexion.' : 'Aucune conversation.'}
-            </Text>
-            <Text style={styles.emptyHint}>
-              {offline
-                ? 'Vos conversations s\'afficheront au retour du réseau.'
-                : 'Ajoutez un contact en entrant son numéro ci-dessus, ou synchronisez vos contacts depuis le menu ⋯.'}
-            </Text>
-          </View>
-        }
-        ListFooterComponent={toDiscover.length === 0 ? null : (
-          <View>
-            <Text style={styles.section}>Vos contacts sur ROPE</Text>
-            {toDiscover.map(m => (
-              <TouchableOpacity
-                key={m.id}
-                style={styles.item}
-                onPress={() => openMatch(m)}
-                accessibilityRole="button"
-              >
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{m.name.charAt(0).toUpperCase()}</Text>
+              {conversations.length > 1 && (
+                <View style={styles.sortBar}>
+                  {SORTS.map(o => (
+                    <TouchableOpacity
+                      key={o.value}
+                      style={[styles.sortBtn, sort === o.value && styles.sortBtnOn]}
+                      onPress={() => changeSort(o.value)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: sort === o.value }}
+                    >
+                      <Text style={[styles.sortText, sort === o.value && styles.sortTextOn]}>{o.label}</Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
-                <View style={styles.itemContent}>
-                  <Text style={styles.itemName} numberOfLines={1}>{m.name}</Text>
-                  <Text style={styles.itemPreview}>Démarrer la conversation</Text>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-      />
+              )}
+            </View>
+          )}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={theme.accent} />
+          }
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Text style={styles.emptyText}>
+                {offline ? 'Pas de connexion.' : 'Aucune conversation.'}
+              </Text>
+              <Text style={styles.emptyHint}>
+                {offline
+                  ? 'Vos conversations s\'afficheront au retour du réseau.'
+                  : 'Touchez ＋ pour ajouter un contact par son numéro, ou synchronisez vos contacts depuis le menu ⋯.'}
+              </Text>
+            </View>
+          }
+          ListFooterComponent={toDiscover.length === 0 ? null : (
+            <View>
+              <Text style={styles.section}>Vos contacts sur ROPE</Text>
+              {toDiscover.map(m => (
+                <TouchableOpacity
+                  key={m.id}
+                  style={styles.item}
+                  onPress={() => openMatch(m)}
+                  accessibilityRole="button"
+                >
+                  <View style={styles.avatar}>
+                    <Text style={styles.avatarText}>{m.name.charAt(0).toUpperCase()}</Text>
+                  </View>
+                  <View style={styles.itemContent}>
+                    <Text style={styles.itemName} numberOfLines={1}>{m.name}</Text>
+                    <Text style={styles.itemPreview}>Démarrer la conversation</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        />
+        <TouchableOpacity
+          style={styles.add}
+          onPress={openSheet}
+          accessibilityRole="button"
+          accessibilityLabel="Ajouter un contact ou un groupe"
+        >
+          <View style={styles.plus} />
+          <View style={[styles.plus, styles.plusUpright]} />
+        </TouchableOpacity>
+      </View>
 
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom - 8, 4) }]}>
         <Text style={styles.footerText}>
@@ -486,6 +521,40 @@ export default function ConversationListScreen({ onOpenConversation, onNewGroup,
           </TouchableOpacity>
         </View>
       </View>
+
+      <Sheet
+        visible={sheetOpen}
+        title={sheet === 'choice' ? 'Ajouter' : 'Ajouter un contact'}
+        text={sheet === 'number' ? 'Cette personne doit déjà avoir un compte ROPE.' : undefined}
+        onClose={closeSheet}
+        onClosed={onClosed}
+      >
+        {sheet === 'choice' ? <>
+          <SheetAction label="👤  Un contact, par son numéro" onPress={() => setSheet('number')} />
+          <SheetAction label="👥  Un groupe" onPress={() => closeThen(() => onNewGroup(book))} />
+        </> : (
+          <SheetField
+            label="Numéro de téléphone"
+            placeholder="Numéro de téléphone"
+            maxLength={30}
+            keyboardType="phone-pad"
+            action="Ajouter"
+            busy={adding}
+            onSave={addByNumber}
+          />
+        )}
+      </Sheet>
+
+      {search !== null && (
+        <SearchEverywhere
+          conversations={conversations}
+          news={previews}
+          authorOf={authorOf}
+          initialQuery={search}
+          onPick={openFound}
+          onClose={closeSearch}
+        />
+      )}
     </View>
   );
 }
@@ -500,29 +569,31 @@ const useStyles = makeStyles(t => ({
   headerTitle: { fontSize: 24, fontWeight: '800', color: t.accent },
   iconBtn: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
   menuText: { color: t.accent, fontSize: 24, fontWeight: '700' },
+  list: { flex: 1 },
+  // Le dernier contact se lit en entier, au-dessus du bouton ＋
+  listContent: { paddingBottom: ADD_BUTTON + 28 },
+  add: {
+    position: 'absolute', right: 16, bottom: 16, width: ADD_BUTTON, height: ADD_BUTTON, borderRadius: ADD_BUTTON / 2,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: t.accentFill,
+    elevation: 4, shadowOpacity: 0.25, shadowRadius: 6, shadowOffset: { width: 0, height: 3 },
+  },
+  plus: { position: 'absolute', width: 24, height: 3, borderRadius: 2, backgroundColor: t.onAccent },
+  plusUpright: { transform: [{ rotate: '90deg' }] },
   searchBar: {
-    flexDirection: 'row', gap: 8,
     paddingHorizontal: 16, paddingVertical: 12,
     borderBottomWidth: 1, borderBottomColor: t.line,
   },
-  searchInput: {
-    flex: 1, minHeight: TOUCH, backgroundColor: t.surface,
-    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8,
-    color: t.text, fontSize: 16, ...INPUT_RESET, borderWidth: 1, borderColor: t.border,
+  search: {
+    minHeight: TOUCH, justifyContent: 'center', backgroundColor: t.surface,
+    borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1, borderColor: t.border,
   },
-  searchBtn: {
-    minWidth: TOUCH + 4, minHeight: TOUCH, backgroundColor: t.accentFill,
-    borderRadius: 12, alignItems: 'center', justifyContent: 'center',
-  },
-  searchBtnText: { color: t.onAccent, fontSize: 24, fontWeight: '400' },
-  disabled: { opacity: 0.45 },
+  searchText: { color: t.textFaint, fontSize: 16 },
   sortBar: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
   sortBtn: {
     minHeight: TOUCH, paddingHorizontal: 16, borderRadius: TOUCH / 2,
     alignItems: 'center', justifyContent: 'center',
   },
   sortBtnOn: { backgroundColor: t.avatar },
-  newGroup: { marginLeft: 'auto', borderWidth: 1, borderColor: t.border },
   sortText: { color: t.textSoft, fontSize: 15 },
   sortTextOn: { color: t.accent, fontSize: 15, fontWeight: '700' },
   item: {

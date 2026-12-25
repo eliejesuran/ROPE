@@ -2,9 +2,10 @@
  * Feuille d'actions en bas de l'écran. Remplace Alert.alert pour les menus :
  * sous Android, Alert n'affiche que trois boutons, les suivants disparaissent.
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, View,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, View,
+  type KeyboardTypeOptions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { makeStyles, useTheme, INPUT_RESET, TOUCH, TOUCH_PRIMARY } from '../services/theme';
@@ -47,6 +48,26 @@ export function Sheet({ visible, title, text, onClose, onClosed, children }: She
   );
 }
 
+/**
+ * Referme la feuille, puis agit. iOS n'ouvre ni galerie, ni autre écran tant
+ * qu'elle n'est pas tout à fait refermée : `onClosed` va à la feuille.
+ */
+export function useAfterSheet(close: () => void) {
+  const next = useRef<(() => void) | null>(null);
+  return {
+    closeThen(action: () => void): void {
+      close();
+      if (Platform.OS === 'ios') next.current = action;
+      else action();
+    },
+    onClosed(): void {
+      const action = next.current;
+      next.current = null;
+      action?.();
+    },
+  };
+}
+
 /** `selected` : la ligne est un choix, coché ou non. */
 export function SheetAction({ label, onPress, destructive, selected }: {
   label: string; onPress: () => void; destructive?: boolean; selected?: boolean;
@@ -65,9 +86,12 @@ export function SheetAction({ label, onPress, destructive, selected }: {
   );
 }
 
-/** Un nom à écrire, et son bouton « Enregistrer ». */
-export function SheetField({ label, initial, placeholder, maxLength, onSave }: {
-  label: string; initial: string; placeholder?: string; maxLength: number; onSave: (text: string) => void;
+/** Un nom ou un numéro à écrire, et son bouton. */
+export function SheetField({
+  label, initial = '', placeholder, maxLength, keyboardType, action = 'Enregistrer', busy, onSave,
+}: {
+  label: string; initial?: string; placeholder?: string; maxLength: number; keyboardType?: KeyboardTypeOptions;
+  action?: string; busy?: boolean; onSave: (text: string) => void;
 }) {
   const styles = useStyles();
   const theme = useTheme();
@@ -81,14 +105,21 @@ export function SheetField({ label, initial, placeholder, maxLength, onSave }: {
         placeholder={placeholder}
         placeholderTextColor={theme.textFaint}
         maxLength={maxLength}
+        keyboardType={keyboardType}
         autoCorrect={false}
         autoFocus
         returnKeyType="done"
         onSubmitEditing={() => onSave(text)}
         accessibilityLabel={label}
       />
-      <TouchableOpacity style={styles.save} onPress={() => onSave(text)} accessibilityRole="button">
-        <Text style={styles.saveText}>Enregistrer</Text>
+      <TouchableOpacity
+        style={[styles.save, busy && styles.busy]}
+        onPress={() => onSave(text)}
+        disabled={busy}
+        accessibilityRole="button"
+        accessibilityLabel={action}
+      >
+        {busy ? <ActivityIndicator color={theme.onAccent} /> : <Text style={styles.saveText}>{action}</Text>}
       </TouchableOpacity>
     </>
   );
@@ -119,6 +150,7 @@ const useStyles = makeStyles(t => ({
     minHeight: TOUCH_PRIMARY, borderRadius: 12, backgroundColor: t.accentFill,
     alignItems: 'center', justifyContent: 'center',
   },
+  busy: { opacity: 0.6 },
   saveText: { color: t.onAccent, fontSize: 16, fontWeight: '700' },
   cancel: { minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
   cancelText: { color: t.accent, fontSize: 16, fontWeight: '700' },
