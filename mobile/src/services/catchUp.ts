@@ -68,12 +68,17 @@ export function createCatchUp(
  * local : on remonte jusqu'à un message déjà connu, ou jusqu'au début de
  * l'historique local. Tout est rendu du plus ancien au plus récent, l'ordre
  * dans lequel le Double Ratchet doit déchiffrer.
+ *
+ * `enough` : sans historique local, dit si les pages lues suffisent. Une seule
+ * après une réinstallation (le reste est illisible), davantage pour un contact
+ * tout neuf qui a déjà beaucoup écrit.
  */
 export async function fetchMissed<T extends { id: string; sent_at: string }>(
   fetchPage: (before?: string) => Promise<T[]>,
   local: Array<{ id: string; sent_at: string }>,
   pageSize = 50,
   maxPages = 10,
+  enough: (messages: T[]) => boolean = () => true,
 ): Promise<{ messages: T[]; reachedStart: boolean }> {
   const known = new Set(local.map(m => m.id));
   const localStart = local.length ? new Date(local[0].sent_at).getTime() : null;
@@ -83,7 +88,8 @@ export async function fetchMissed<T extends { id: string; sent_at: string }>(
   for (let pages = 1; pages < maxPages && lastSize >= pageSize; pages++) {
     const oldest = messages[0];
     const joined = localStart === null
-      || known.has(oldest.id)
+      ? enough(messages)
+      : known.has(oldest.id)
       || new Date(oldest.sent_at).getTime() <= localStart;
     if (joined) break;
     const older = await fetchPage(oldest.sent_at);

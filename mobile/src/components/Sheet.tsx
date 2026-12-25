@@ -14,14 +14,16 @@ interface SheetProps {
   title: string;
   text?: string;
   onClose: () => void;
+  /** iOS : feuille tout à fait refermée. Avant, le système refuse d'ouvrir autre chose par-dessus. */
+  onClosed?: () => void;
   children: React.ReactNode;
 }
 
-export function Sheet({ visible, title, text, onClose, children }: SheetProps) {
+export function Sheet({ visible, title, text, onClose, onClosed, children }: SheetProps) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={onClosed}>
       <KeyboardAvoidingView
         style={styles.fill}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -45,13 +47,20 @@ export function Sheet({ visible, title, text, onClose, children }: SheetProps) {
   );
 }
 
-export function SheetAction({ label, onPress, destructive }: {
-  label: string; onPress: () => void; destructive?: boolean;
+/** `selected` : la ligne est un choix, coché ou non. */
+export function SheetAction({ label, onPress, destructive, selected }: {
+  label: string; onPress: () => void; destructive?: boolean; selected?: boolean;
 }) {
   const styles = useStyles();
   return (
-    <TouchableOpacity style={styles.action} onPress={onPress} accessibilityRole="button">
+    <TouchableOpacity
+      style={styles.action}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={selected === undefined ? undefined : { selected }}
+    >
       <Text style={[styles.actionText, destructive && styles.destructive]}>{label}</Text>
+      {selected && <Text style={styles.check}>✓</Text>}
     </TouchableOpacity>
   );
 }
@@ -66,10 +75,12 @@ const useStyles = makeStyles(t => ({
   title: { color: t.text, fontSize: 17, fontWeight: '700' },
   text: { color: t.textSoft, fontSize: 14, lineHeight: 20, marginBottom: 4 },
   action: {
-    minHeight: TOUCH + 4, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10,
+    minHeight: TOUCH + 4, flexDirection: 'row', alignItems: 'center', gap: 8,
+    paddingHorizontal: 16, paddingVertical: 10,
     backgroundColor: t.raised, borderRadius: 12,
   },
-  actionText: { color: t.text, fontSize: 16 },
+  actionText: { flex: 1, color: t.text, fontSize: 16 },
+  check: { color: t.accent, fontSize: 18, fontWeight: '700' },
   destructive: { color: t.danger },
   cancel: { minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
   cancelText: { color: t.accent, fontSize: 16, fontWeight: '700' },

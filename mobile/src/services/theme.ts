@@ -27,7 +27,6 @@ export interface Theme {
   ok: string;
   ephemeral: string;
   star: string;
-  starOff: string;         // étoile non obtenue
   infoBg: string;
   warnBg: string;
   errorBg: string;
@@ -40,7 +39,7 @@ export const darkTheme: Theme = {
   text: '#ffffff', textSoft: '#b4b4c0', textFaint: '#9292a2',
   accent: '#6aaeff', accentFill: '#2468c4', onAccent: '#ffffff', avatar: '#1a2a4a',
   bubbleMine: '#1a3a6a', bubbleTheirs: '#1e1e32',
-  danger: '#ff8585', ok: '#62b962', ephemeral: '#eb9a7c', star: '#ffc83d', starOff: '#44445e',
+  danger: '#ff8585', ok: '#62b962', ephemeral: '#eb9a7c', star: '#ffc83d',
   infoBg: '#0f1a2e', warnBg: '#221b06', errorBg: '#2a1206',
   backdrop: 'rgba(0,0,0,0.6)',
 };
@@ -51,7 +50,7 @@ export const lightTheme: Theme = {
   text: '#11131a', textSoft: '#4c5160', textFaint: '#5d6271',
   accent: '#0b5cc4', accentFill: '#0b5cc4', onAccent: '#ffffff', avatar: '#dce8fa',
   bubbleMine: '#d5e6ff', bubbleTheirs: '#eceef3',
-  danger: '#b3261e', ok: '#1f6b2c', ephemeral: '#9a3d14', star: '#eba900', starOff: '#d0d4de',
+  danger: '#b3261e', ok: '#1f6b2c', ephemeral: '#9a3d14', star: '#eba900',
   infoBg: '#e8f0fc', warnBg: '#fff4d6', errorBg: '#fde9e2',
   backdrop: 'rgba(0,0,0,0.4)',
 };

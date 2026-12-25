@@ -10,6 +10,7 @@
 import type * as AesModule          from '../../services/aes';
 import type * as CryptoModule       from '../../services/crypto';
 import type * as ContentModule      from '../../services/content';
+import type * as InboxModule        from '../../services/inbox';
 import type * as MediaModule        from '../../services/media';
 import type * as MediaFilesModule   from '../../services/mediaFiles';
 import type * as MessageStoreModule from '../../services/messageStore';
@@ -24,12 +25,14 @@ export interface Device {
   aes:          typeof AesModule;
   crypto:       typeof CryptoModule;
   content:      typeof ContentModule;
+  inbox:        typeof InboxModule;
   media:        typeof MediaModule;
   mediaFiles:   typeof MediaFilesModule;
   messageStore: typeof MessageStoreModule;
   secureFiles:  typeof SecureFilesModule;
   session:      typeof SessionModule;
   api:          typeof ApiModule.api;     // client HTTP (utilisé par les tests de bout en bout)
+  ApiError:     typeof ApiModule.ApiError;
   store:        typeof SecureStoreMock;   // trousseau de CET appareil
   fs:           typeof FileSystemMock;    // disque de CET appareil
 }
@@ -42,12 +45,14 @@ export function createDevice(name: string): Device {
       aes:          require('../../services/aes'),
       crypto:       require('../../services/crypto'),
       content:      require('../../services/content'),
+      inbox:        require('../../services/inbox'),
       media:        require('../../services/media'),
       mediaFiles:   require('../../services/mediaFiles'),
       messageStore: require('../../services/messageStore'),
       secureFiles:  require('../../services/secureFiles'),
       session:      require('../../services/session'),
       api:          require('../../services/api').api,
+      ApiError:     require('../../services/api').ApiError,
       store:        require('../__mocks__/expo-secure-store'),
       fs:           require('../__mocks__/expo-file-system-legacy'),
     };

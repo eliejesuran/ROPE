@@ -26,11 +26,12 @@ export interface Quote {
   text: string;
 }
 
+/** Message caché (`hidden`) : à toucher pour le lire, et son contenu n'apparaît nulle part ailleurs. */
 export type Content =
-  | { kind: 'text'; text: string; quote?: Quote }
-  | { kind: 'photo'; text: string; media: MediaRef; width: number; height: number; quote?: Quote }
-  | { kind: 'voice'; text: ''; media: MediaRef; seconds: number; levels: number[]; quote?: Quote }
-  | { kind: 'unknown'; text: '' };
+  | { kind: 'text'; text: string; quote?: Quote; hidden?: true }
+  | { kind: 'photo'; text: string; media: MediaRef; width: number; height: number; quote?: Quote; hidden?: true }
+  | { kind: 'voice'; text: ''; media: MediaRef; seconds: number; levels: number[]; quote?: Quote; hidden?: true }
+  | { kind: 'unknown'; text: ''; hidden?: undefined };
 
 export const QUOTE_MAX = 140;
 /** Hauteur des barres de la forme d'onde : 0 à 9. */
@@ -40,7 +41,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const KEY_RE  = /^[A-Za-z0-9+/]{43}=$/;          // 32 octets
 const UNKNOWN: Content = { kind: 'unknown', text: '' };
 
+// Un message caché voyage comme un genre à part, et non comme une option : une
+// app d'avant ignorerait l'option et montrerait tout, elle demande ici une mise à jour.
 export function encodeContent(content: Content): string {
+  if (content.hidden) {
+    const { hidden, ...shown } = content;
+    return MARK + JSON.stringify({ kind: 'hidden', content: shown });
+  }
   if (content.kind === 'text' && !content.quote && !content.text.startsWith(MARK)) return content.text;
   return MARK + JSON.stringify(content);
 }
@@ -66,6 +73,12 @@ export function decodeContent(plaintext: string): Content {
   } catch {
     return UNKNOWN;
   }
+  if (v?.kind !== 'hidden') return readContent(v);
+  const content = readContent(v.content);
+  return content.kind === 'unknown' ? content : { ...content, hidden: true };
+}
+
+function readContent(v: any): Content {
   const quote = readQuote(v?.quote);
   const text  = typeof v?.text === 'string' ? v.text : '';
   if (v?.kind === 'text') return { kind: 'text', text, ...(quote && { quote }) };
@@ -90,8 +103,9 @@ export function mediaOf(plaintext: string): MediaRef | null {
   return 'media' in content ? content.media : null;
 }
 
-/** Une ligne pour une citation, une recherche ou un lecteur d'écran. */
+/** Une ligne pour la liste, une citation ou une recherche. */
 export function summary(content: Content): string {
+  if (content.hidden) return '🙈 Message caché';
   switch (content.kind) {
     case 'photo':   return content.text ? `📷 ${content.text}` : '📷 Photo';
     case 'voice':   return `🎤 Message vocal (${clock(content.seconds)})`;
@@ -108,7 +122,7 @@ export function clock(seconds: number): string {
 
 /**
  * Citation d'un message. Un message éphémère n'est pas recopié : son texte
- * survivrait à son expiration dans la réponse.
+ * survivrait à son expiration dans la réponse. Un message caché non plus.
  */
 export function quoteOf(message: { id: string; sender_id: string; expires_at?: string | null }, content: Content): Quote {
   const line = summary(content).replace(/\s+/g, ' ').trim();

@@ -30,7 +30,6 @@
       "predictiveBackGestureEnabled": false,
       "blockedPermissions": [
         "android.permission.WRITE_CONTACTS",
-        "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.FOREGROUND_SERVICE",
@@ -53,7 +52,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Pour envoyer une photo dans une conversation. ROPE ne reçoit que les photos que vous choisissez.",
-          "cameraPermission": "ROPE n'utilise pas l'appareil photo : vous choisissez une photo dans votre galerie.",
+          "cameraPermission": "Pour prendre une photo et l'envoyer dans une conversation. ROPE la chiffre sur votre téléphone avant de l'envoyer.",
           "microphonePermission": "Pour enregistrer un message vocal. ROPE n'écoute que pendant l'enregistrement, et le chiffre sur votre téléphone avant de l'envoyer."
         }
       ],

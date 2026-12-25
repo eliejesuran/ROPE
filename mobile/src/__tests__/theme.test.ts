@@ -34,11 +34,6 @@ describe.each([['nuit', darkTheme], ['jour', lightTheme]])('mode %s', (_name, th
   });
 });
 
-it.each([['nuit', darkTheme], ['jour', lightTheme]])('mode %s : une étoile obtenue se distingue des autres', (_n, t) => {
-  expect(t.star).not.toBe(t.starOff);
-  expect(contrast(t.star, t.starOff)).toBeGreaterThan(1.3);
-});
-
 it('zones tactiles : 44 pt au moins (Apple)', () => {
   expect(TOUCH).toBeGreaterThanOrEqual(44);
   expect(TOUCH_PRIMARY).toBeGreaterThanOrEqual(TOUCH);

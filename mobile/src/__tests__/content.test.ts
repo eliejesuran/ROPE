@@ -32,6 +32,40 @@ describe('aller-retour', () => {
   });
 });
 
+describe('message caché', () => {
+  const text: Content = { kind: 'text', text: 'Code 4821', quote, hidden: true };
+
+  it.each<[string, Content]>([
+    ['texte', text], ['photo', { ...photo, hidden: true } as Content], ['vocal', { ...voice, hidden: true } as Content],
+  ])('%s : aller-retour, fichier retrouvé', (_n, content) => {
+    expect(decodeContent(encodeContent(content))).toEqual(content);
+    expect(mediaOf(encodeContent(content))).toEqual('media' in content ? media : null);
+  });
+
+  it('rien de son contenu dans la liste, une citation ou la recherche', () => {
+    for (const content of [text, { ...photo, hidden: true } as Content]) {
+      expect(summary(content)).toBe('🙈 Message caché');
+      expect(quoteOf({ id: 'srv-1', sender_id: 'user-1' }, content).text).toBe('🙈 Message caché');
+    }
+  });
+
+  it('une app d\'avant demande une mise à jour au lieu de le montrer', () => {
+    // Ce que lisent les versions précédentes : `kind`, puis le fichier à la racine
+    const sent = JSON.parse(encodeContent({ ...photo, hidden: true } as Content).slice('\u0001rope1:'.length));
+    expect(['text', 'photo', 'voice']).not.toContain(sent.kind);
+    expect(sent.media).toBeUndefined();
+    expect(sent.text).toBeUndefined();
+  });
+
+  it.each<[string, unknown]>([
+    ['sans contenu', { kind: 'hidden' }],
+    ['contenu inconnu', { kind: 'hidden', content: { kind: 'video' } }],
+    ['caché dans un caché', { kind: 'hidden', content: { kind: 'hidden', content: { kind: 'text', text: 'a' } } }],
+  ])('mal formé (%s) : « unknown »', (_n, value) => {
+    expect(forged(value)).toEqual({ kind: 'unknown', text: '' });
+  });
+});
+
 describe('contenu reçu mal formé', () => {
   it.each<[string, unknown]>([
     ['rien', null],

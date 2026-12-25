@@ -9,20 +9,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
-import {
-  decryptMessage,
-  drCanSend, drDecrypt, wipeConversationCrypto,
-  type DRHeader,
-} from '../services/crypto';
+import { drCanSend, wipeConversationCrypto } from '../services/crypto';
 import { openSession, hasIdentityAlert, setIdentityAlert } from '../services/session';
 import { onConnectionChange } from '../services/connection';
 import { outbox, type Outgoing } from '../services/outbox';
 import { mergePage, upsertMessage, sameList } from '../services/messageList';
 import {
-  getPlaintext, setPlaintext, getHistory, rememberMeta, deleteConversationStore,
+  getPlaintext, getHistory, rememberMeta, deleteConversationStore,
 } from '../services/messageStore';
+import { openReceived } from '../services/inbox';
 import { createCatchUp, fetchMissed, type CatchUp } from '../services/catchUp';
-import { refreshConversations } from '../services/conversationCache';
+import { markUnread, refreshConversations } from '../services/conversationCache';
 import { contactLabel, originalName } from '../services/contact';
 import { getContactBook, setNickname, type ContactBook } from '../services/contactBook';
 import { createEchoGuard } from '../services/composer';
@@ -31,7 +28,9 @@ import {
 } from '../services/content';
 import { fetchAllMedia } from '../services/media';
 import { forgetFile, sealFile } from '../services/mediaFiles';
-import { PHOTOS_MAX, pickPhotos, preparePhoto, type ReadyPhoto } from '../services/photos';
+import {
+  askCamera, CAN_TAKE_PHOTO, PHOTOS_MAX, pickPhotos, preparePhoto, takePhoto, type ReadyPhoto,
+} from '../services/photos';
 import { askMicrophone, voicePlayer } from '../services/voice';
 import { dayLabel, startsNewDay } from '../services/dates';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
@@ -40,17 +39,21 @@ import { OfflineBanner } from '../components/OfflineBanner';
 import { MessageSearch } from '../components/MessageSearch';
 import { PhotoBubble, PhotoViewer } from '../components/Photo';
 import { QuoteView } from '../components/QuoteView';
+import { SwipeRow } from '../components/SwipeRow';
 import { VoiceBubble } from '../components/VoiceBubble';
 import { VoiceRecorder } from '../components/VoiceRecorder';
 import { useKeyboardOpen } from '../components/useKeyboardOpen';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
-const TTL_OPTIONS: Array<{ label: string; value: number | null }> = [
-  { label: '∞', value: null },
-  { label: '1h', value: 3600 },
-  { label: '24h', value: 86400 },
-  { label: '7j', value: 604800 },
+const TTL_OPTIONS: Array<{ label: string; name: string; value: number | null }> = [
+  { label: '∞', name: 'Conserver le message', value: null },
+  { label: '1h', name: '🔥 Effacer après 1 heure', value: 3600 },
+  { label: '24h', name: '🔥 Effacer après 24 heures', value: 86400 },
+  { label: '7j', name: '🔥 Effacer après 7 jours', value: 604800 },
 ];
+
+const NONE: ReadonlySet<string> = new Set();
+const REPLY_HINT = '↩\uFE0E';     // la flèche en texte, pas l'emoji
 
 // Le serveur accepte 64 ko par message chiffré : 10 000 caractères y tiennent toujours
 const MAX_LENGTH = 10000;
@@ -121,6 +124,11 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const [input, setInput] = useState('');
   const [pending, setPending] = useState<Outgoing[]>([]);   // écrits ici, pas encore confirmés
   const [ttlIndex, setTtlIndex] = useState(0);
+  const [hidden, setHidden] = useState(false);     // le contact devra toucher le message pour le lire
+  const [revealed, setRevealed] = useState(NONE);  // messages cachés que j'ai touchés
+  const revealedRef = useRef(revealed);
+  revealedRef.current = revealed;
+  const [typing, setTyping] = useState(false);     // le champ est touché : toute la place au texte
   const [keyStatus, setKeyStatus] = useState<KeyStatus>('establishing');
   const [drReady, setDrReady] = useState(false);   // true when CKs exists (can send)
   const [loading, setLoading] = useState(true);
@@ -129,7 +137,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const [identityChanged, setIdentityChanged] = useState(false); // reset-protocol banner
   const [blocked, setBlocked] = useState(false);       // contact bloqué par moi
   // Une seule feuille dont le contenu change : iOS n'enchaîne pas bien deux Modal
-  const [sheet, setSheet] = useState<'menu' | 'report' | 'rename' | 'message'>('menu');
+  const [sheet, setSheet] = useState<'menu' | 'report' | 'rename' | 'message' | 'photo' | 'timer'>('menu');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [selected, setSelected] = useState<Row | null>(null);   // message touché longuement
   const [replyTo, setReplyTo] = useState<Quote | null>(null);
@@ -161,7 +169,17 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
 
   useEffect(() => {
     if (!initialBook) getContactBook().then(setBook);
+    markUnread(convId, false).catch(() => {});
+    // Un message caché se recache quand l'app n'est plus devant, même en plein
+    // écran, et ne continue pas de parler
+    const sub = AppState.addEventListener('change', s => {
+      if (s === 'active') return;
+      if (revealedRef.current.size > 0) voicePlayer.stop();
+      setRevealed(NONE);
+      setViewing(v => (v?.hidden ? null : v));
+    });
     return () => {
+      sub.remove();
       voicePlayer.stop();
       for (const p of photosRef.current) forgetFile(p.uri);
     };
@@ -172,7 +190,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // then its plaintext lives in the local store. Order matters:
   //   1. local store hit  → done (covers everything already seen + own sends)
   //   2. own message miss → undecryptable by design (sending-chain key), placeholder
-  //   3. never-seen incoming message → decrypt once, persist plaintext
+  //   3. never-seen incoming message → decrypt once, persist plaintext (inbox.ts)
   const decryptOnce = useCallback(async (msg: Message): Promise<Message> => {
     const cached = await getPlaintext(convId, msg.id);
     if (cached !== null) return { ...msg, plaintext: cached };
@@ -186,19 +204,11 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     }
 
     try {
-      let plaintext: string;
-      if (msg.ratchet_header) {
-        const header: DRHeader = JSON.parse(msg.ratchet_header);
-        plaintext = await drDecrypt(convId, msg.ciphertext, msg.iv, header);
-        // After DR decrypt, the responder may now have a sending chain
-        const canSend = await drCanSend(convId);
-        setDrReady(canSend);
-        if (canSend) outbox.kick();
-      } else {
-        plaintext = await decryptMessage(msg.ciphertext, msg.iv, convId);
-      }
-      await setPlaintext(convId, msg.id, plaintext, msg.expires_at,
-        { senderId: msg.sender_id, sentAt: msg.sent_at });
+      const plaintext = await openReceived(convId, msg);
+      // After DR decrypt, the responder may now have a sending chain
+      const canSend = await drCanSend(convId);
+      setDrReady(canSend);
+      if (canSend) outbox.kick();
       return { ...msg, plaintext };
     } catch {
       // Lost a race: a concurrent path (socket vs catch-up fetch) may have
@@ -248,13 +258,22 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     refreshConversations(user!.id, convId).catch(() => { countStale.current = true; });
   }, [convId, user]);
 
+  // Non lus à la première ouverture, demandés avant que la lecture ne les efface
+  const unreadAtFirst = useRef<number | null>(null);
+
   // One catch-up pass. Throws when the server can't be reached: createCatchUp
   // decides when to run it, and retries it (services/catchUp.ts).
   const loadMissed = useCallback(async () => {
     try {
+      const local = await getHistory(convId);
+      if (local.length === 0) {
+        unreadAtFirst.current ??= (await refreshConversations(user!.id))
+          .find(c => c.conversation_id === convId)?.unread_count ?? 0;
+      }
       const { messages: raw, reachedStart } = await fetchMissed<Message>(
         async before => (await api.messages.get(convId, before)).messages,
-        await getHistory(convId),
+        local, undefined, undefined,
+        read => read.filter(m => m.sender_id !== user!.id).length >= (unreadAtFirst.current ?? 0),
       );
       if (reachedStart) setHasMore(false);
       const decrypted: Message[] = [];
@@ -271,7 +290,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     } finally {
       setLoading(false);
     }
-  }, [convId, decrypt, showMessages, refreshCount]);
+  }, [convId, user, decrypt, showMessages, refreshCount]);
 
   // Pagination: fetch the previous page when the user scrolls to the top
   const loadOlder = useCallback(async () => {
@@ -417,6 +436,13 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     return () => sub.remove();
   }, [searching]);
 
+  // Android : la touche retour ferme le clavier, mais laisse le champ actif
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = Keyboard.addListener('keyboardDidHide', Keyboard.dismiss);
+    return () => sub.remove();
+  }, []);
+
   // Messages en attente. Confirmé, un message passe de la file à la liste d'un
   // seul coup : il ne disparaît pas de l'écran entre les deux.
   useEffect(() => {
@@ -561,11 +587,12 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     if (failed) Alert.alert('Photo non envoyée', 'Réessayez avec cette photo dans un instant.');
   };
 
-  const enqueue = async (content: Content, media?: MediaRef) => {
+  const enqueue = async (content: Exclude<Content, { kind: 'unknown' }>, media?: MediaRef) => {
     atBottom.current = true;
     try {
       await outbox.add({
-        convId, contactId, text: encodeContent(content), mediaId: media?.id,
+        convId, contactId, mediaId: media?.id,
+        text: encodeContent(hidden ? { ...content, hidden } : content),
         expiresIn: TTL_OPTIONS[ttlIndex].value,
       });
     } catch (err: any) {
@@ -592,18 +619,45 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     return replyTo ? { quote: replyTo } : {};
   };
 
-  const addPhotos = async () => {
+  // iOS n'ouvre ni galerie ni appareil photo tant que la feuille n'est pas refermée
+  const afterSheet = useRef<(() => void) | null>(null);
+  const closeSheetThen = (action: () => void) => {
+    setSheetOpen(false);
+    if (Platform.OS === 'ios') afterSheet.current = action;
+    else action();
+  };
+  const handleSheetClosed = () => {
+    const action = afterSheet.current;
+    afterSheet.current = null;
+    action?.();
+  };
+
+  const addPhotos = async (pick: () => ReturnType<typeof pickPhotos>) => {
     try {
-      const assets = await pickPhotos(PHOTOS_MAX - photosRef.current.length);
+      const assets = await pick();
       if (assets.length === 0) return;
       setPreparing(true);
       for (const asset of assets) choosePhotos([...photosRef.current, await preparePhoto(asset)]);
     } catch (err: any) {
-      console.warn('[Photo] Sélection impossible :', err.message);
-      Alert.alert('Photo illisible', 'Choisissez une autre photo.');
+      console.warn('[Photo] Ajout impossible :', err.message);
+      Alert.alert('Photo non ajoutée', 'Essayez avec une autre photo.');
     } finally {
       setPreparing(false);
     }
+  };
+
+  const addFromGallery = () => addPhotos(() => pickPhotos(PHOTOS_MAX - photosRef.current.length));
+
+  const addFromCamera = async () => {
+    if (await askCamera().catch(() => false)) await addPhotos(takePhoto);
+    else offerSettings('Appareil photo désactivé', 'Pour prendre une photo, autorisez l\'appareil photo');
+  };
+
+  const offerSettings = (title: string, text: string) => {
+    Alert.alert(title, `${text} pour ROPE dans les réglages du téléphone.`, [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Ouvrir les réglages', onPress: () => { Linking.openSettings(); } },
+    ]);
   };
 
   const dropPhoto = (photo: ReadyPhoto) => {
@@ -614,17 +668,11 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const startRecording = async () => {
     if (await askMicrophone().catch(() => false)) {
       Keyboard.dismiss();
+      setTyping(false);       // le champ disparaît : il ne dira pas lui-même qu'il est quitté
       setRecording(true);
       return;
     }
-    Alert.alert(
-      'Micro désactivé',
-      'Pour envoyer un message vocal, autorisez le micro pour ROPE dans les réglages du téléphone.',
-      [
-        { text: 'Annuler', style: 'cancel' },
-        { text: 'Ouvrir les réglages', onPress: () => { Linking.openSettings(); } },
-      ],
-    );
+    offerSettings('Micro désactivé', 'Pour envoyer un message vocal, autorisez le micro');
   };
 
   const sendVoice = async ({ uri, seconds, levels }: { uri: string; seconds: number; levels: number[] }) => {
@@ -686,6 +734,19 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   };
 
   // ── Réponse, copie et recherche ───────────────────────────────────────────
+  /** Message caché reçu, pas encore touché. */
+  const isConcealed = (row: Row) =>
+    !!row.content?.hidden && row.sender_id !== user?.id && !revealed.has(rowKey(row));
+
+  const toggleRevealed = (row: Row) => {
+    if (row.content?.kind === 'voice' && !isConcealed(row)) voicePlayer.stop();
+    setRevealed(prev => {
+      const next = new Set(prev);
+      if (!next.delete(rowKey(row))) next.add(rowKey(row));
+      return next;
+    });
+  };
+
   const openMessageMenu = (row: Row) => {
     setSelected(row);
     setSheet('message');
@@ -746,12 +807,20 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     const readable = content && content.kind !== 'unknown';
     // Pas encore chez le contact : il n'aurait rien à quoi rattacher la réponse
     const canReply = readable && !outgoing && !contactDeleted;
-    const onLongPress = canReply || (readable && content.text) ? () => openMessageMenu(item) : undefined;
+    const concealed = isConcealed(item);
+    const canCopy = readable && !!content.text && !concealed;
+    const onLongPress = canReply || canCopy ? () => openMessageMenu(item) : undefined;
     const bubble = (
       <View style={[
         styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs,
         rowKey(item) === found && styles.bubbleFound,
       ]}>
+        {concealed ? (
+          <>
+            <Text style={styles.bubbleText}>🙈 Message caché</Text>
+            <Text style={[styles.bubbleText, styles.bubbleNote]}>Toucher pour lire</Text>
+          </>
+        ) : <>
         {content && 'quote' in content && content.quote && renderQuote(content.quote, isMine, onLongPress)}
         {content?.kind === 'photo' && (
           <PhotoBubble
@@ -784,11 +853,13 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         {!!content?.text && (
           <Text style={[styles.bubbleText, content.kind === 'photo' && styles.caption]}>{content.text}</Text>
         )}
+        </>}
         <View style={styles.bubbleMeta}>
           {outgoing?.refused && <Text style={styles.bubbleRefused}>⚠️ Non envoyé</Text>}
           {outgoing && !outgoing.refused && (
             <Text style={styles.bubbleTime} accessibilityLabel="En attente d'envoi">🕓</Text>
           )}
+          {content?.hidden && !concealed && <Text style={styles.bubbleTime}>🙈 Caché</Text>}
           <Text style={styles.bubbleTime}>
             {new Date(item.sent_at).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' })}
           </Text>
@@ -803,15 +874,24 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         {startsNewDay(item.sent_at, rows[index - 1]?.sent_at) && (
           <Text style={styles.day} accessibilityRole="header">{dayLabel(item.sent_at)}</Text>
         )}
-        <TouchableOpacity
-          activeOpacity={0.7}
-          onPress={outgoing ? () => showOutgoing(outgoing) : Keyboard.dismiss}
-          onLongPress={onLongPress}
-          accessible={!content || content.kind === 'text' || content.kind === 'unknown'}
-          accessibilityHint={onLongPress ? 'Appui long pour répondre ou copier' : undefined}
+        <SwipeRow
+          hint={REPLY_HINT}
+          enabled={!!canReply}
+          onSwipe={() => { if (content) setReplyTo(quoteOf(item, content)); }}
         >
-          {bubble}
-        </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={outgoing ? () => showOutgoing(outgoing)
+              : content?.hidden && !isMine ? () => toggleRevealed(item)
+              : Keyboard.dismiss}
+            onLongPress={onLongPress}
+            accessible={concealed || !content || content.kind === 'text' || content.kind === 'unknown'}
+            accessibilityRole={concealed ? 'button' : undefined}
+            accessibilityHint={onLongPress ? 'Appui long pour répondre ou copier' : undefined}
+          >
+            {bubble}
+          </TouchableOpacity>
+        </SwipeRow>
       </>
     );
   };
@@ -845,7 +925,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       onStartReachedThreshold={0.1}
       maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
     />
-  ), [rows, found, loadOlder, styles, user, book]);
+  ), [rows, found, revealed, loadOlder, styles, user, book]);
 
   const isEstablished = keyStatus === 'ready';
   // Sans réseau, on écrit quand même : le message attend dans la file d'envoi
@@ -990,24 +1070,27 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         ]}
       >
         {recording ? <VoiceRecorder onSend={sendVoice} onClose={() => setRecording(false)} /> : <>
-        <TouchableOpacity
-          style={styles.toolBtn}
-          onPress={addPhotos}
-          disabled={!canTypeAndSend || preparing || photos.length >= PHOTOS_MAX}
-          accessibilityRole="button"
-          accessibilityLabel="Joindre des photos"
-        >
-          <Text style={[styles.toolText, !canTypeAndSend && styles.sendBtnDisabled]} maxFontSizeMultiplier={1.3}>📷</Text>
-        </TouchableOpacity>
+        {!typing && (
+          <TouchableOpacity
+            style={styles.toolBtn}
+            hitSlop={TOOL_SLOP}
+            onPress={() => { setSheet('photo'); setSheetOpen(true); }}
+            disabled={!canTypeAndSend || preparing || photos.length >= PHOTOS_MAX}
+            accessibilityRole="button"
+            accessibilityLabel="Joindre des photos"
+          >
+            <Text style={[styles.toolText, !canTypeAndSend && styles.sendBtnDisabled]} maxFontSizeMultiplier={1.3}>📷</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={styles.ttlBtn}
           accessibilityRole="button"
-          accessibilityLabel={ttl.value ? `Messages éphémères : ${ttl.label}` : 'Messages éphémères : désactivés'}
-          onPress={() => setTtlIndex(i => (i + 1) % TTL_OPTIONS.length)}
+          accessibilityLabel={`Messages éphémères : ${ttl.value ? ttl.label : 'désactivés'}. Messages cachés : ${hidden ? 'activés' : 'désactivés'}`}
+          onPress={() => { setSheet('timer'); setSheetOpen(true); }}
           disabled={!canTypeAndSend}
         >
           <Text style={[styles.ttlText, ttl.value !== null && styles.ttlActive]} maxFontSizeMultiplier={1.3}>
-            {ttl.value ? `🔥${ttl.label}` : '∞'}
+            {hidden && '🙈'}{ttl.value ? `🔥${ttl.label}` : !hidden && '∞'}
           </Text>
         </TouchableOpacity>
         <TextInput
@@ -1026,10 +1109,15 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           editable={canTypeAndSend}
           onSubmitEditing={handleSend}
           blurOnSubmit={false}
+          onFocus={() => setTyping(true)}
+          onBlur={() => setTyping(false)}
         />
-        {nothingToSend ? (
+        {/* `key` : sinon React garde le même bouton, et le micro hérite de la pâleur de l'autre */}
+        {nothingToSend && !typing ? (
           <TouchableOpacity
+            key="micro"
             style={[styles.toolBtn, !canTypeAndSend && styles.sendBtnDisabled]}
+            hitSlop={TOOL_SLOP}
             onPress={startRecording}
             disabled={!canTypeAndSend}
             accessibilityRole="button"
@@ -1039,9 +1127,10 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
-            style={[styles.sendBtn, (!canTypeAndSend || preparing) && styles.sendBtnDisabled]}
+            key="envoyer"
+            style={[styles.sendBtn, (!canTypeAndSend || preparing || nothingToSend) && styles.sendBtnDisabled]}
             onPress={handleSend}
-            disabled={!canTypeAndSend || preparing}
+            disabled={!canTypeAndSend || preparing || nothingToSend}
             accessibilityRole="button"
             accessibilityLabel="Envoyer"
           >
@@ -1056,8 +1145,12 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         title={sheet === 'message' ? 'Message'
           : sheet === 'rename' ? 'Modifier le nom'
           : sheet === 'report' ? 'Signaler ce contact'
+          : sheet === 'photo' ? 'Envoyer une photo'
+          : sheet === 'timer' ? 'Vos prochains messages'
           : contactLabel(conversation, book)}
-        text={sheet === 'message' ? undefined
+        text={sheet === 'message' || sheet === 'photo' ? undefined
+          : sheet === 'timer'
+            ? 'Un message caché ne s\'affiche que si votre contact le touche. La liste des conversations n\'en montre rien.'
           : sheet === 'rename'
             ? `Ce nom n'est visible que par vous, sur ce téléphone. Laissez vide pour revenir à « ${originalName(conversation, book)} ».`
           : sheet === 'report'
@@ -1065,11 +1158,37 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           : contactDeleted ? undefined
           : `Numéro se terminant par ${conversation.phone_last4}`}
         onClose={() => setSheetOpen(false)}
+        onClosed={handleSheetClosed}
       >
+        {sheet === 'photo' && CAN_TAKE_PHOTO && (
+          <SheetAction label="Prendre une photo" onPress={() => closeSheetThen(addFromCamera)} />
+        )}
+        {sheet === 'photo' && (
+          <SheetAction label="Choisir dans la galerie" onPress={() => closeSheetThen(addFromGallery)} />
+        )}
+
+        {sheet === 'timer' && TTL_OPTIONS.map((o, i) => (
+          <SheetAction
+            key={o.label}
+            label={o.name}
+            selected={i === ttlIndex}
+            onPress={() => { setTtlIndex(i); setSheetOpen(false); }}
+          />
+        ))}
+        {sheet === 'timer' && (
+          <View style={styles.sheetGroup}>
+            <SheetAction
+              label="🙈 Cacher le message"
+              selected={hidden}
+              onPress={() => { setHidden(h => !h); setSheetOpen(false); }}
+            />
+          </View>
+        )}
+
         {sheet === 'message' && !selected?.outgoing && !contactDeleted && (
           <SheetAction label="Répondre" onPress={replyToSelected} />
         )}
-        {sheet === 'message' && !!selected?.content?.text && (
+        {sheet === 'message' && !!selected?.content?.text && !isConcealed(selected) && (
           <SheetAction label="Copier le texte" onPress={copySelected} />
         )}
 
@@ -1151,6 +1270,10 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   );
 }
 
+// Petits à l'œil, mais touchés sur la largeur de TOUCH
+const TOOL_WIDTH = 34;
+const TOOL_SLOP = { left: (TOUCH - TOOL_WIDTH) / 2, right: (TOUCH - TOOL_WIDTH) / 2 };
+
 const useStyles = makeStyles(t => ({
   container: { flex: 1, backgroundColor: t.bg },
   header: {
@@ -1208,8 +1331,8 @@ const useStyles = makeStyles(t => ({
     width: 24, height: 24, borderRadius: 12, overflow: 'hidden', textAlign: 'center', lineHeight: 24,
     color: t.onAccent, backgroundColor: t.accentFill, fontSize: 13, fontWeight: '700',
   },
-  toolBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-  toolText: { fontSize: 24 },
+  toolBtn: { width: TOOL_WIDTH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  toolText: { fontSize: 18 },
   textInput: {
     flex: 1, minHeight: TOUCH, maxHeight: 132, backgroundColor: t.surface,
     borderRadius: TOUCH / 2, borderWidth: 1, borderColor: t.border,
@@ -1230,6 +1353,7 @@ const useStyles = makeStyles(t => ({
   },
   ttlText: { color: t.textSoft, fontSize: 14, fontWeight: '600' },
   ttlActive: { color: t.ephemeral },
+  sheetGroup: { marginTop: 4, paddingTop: 12, borderTopWidth: 1, borderTopColor: t.border },
   renameInput: {
     minHeight: TOUCH_PRIMARY, backgroundColor: t.bg, color: t.text, fontSize: 17, ...INPUT_RESET,
     borderWidth: 1, borderColor: t.border, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10,

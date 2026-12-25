@@ -1,7 +1,9 @@
 /**
- * Photos de la galerie. Le sélecteur est celui du téléphone : l'app ne voit que
- * les photos choisies, et ne demande aucun accès à la galerie.
+ * Photos de la galerie ou de l'appareil photo. Le sélecteur et l'appareil photo
+ * sont ceux du téléphone : l'app ne voit que les photos choisies ou prises, et
+ * ne demande aucun accès à la galerie. Une photo prise ici n'y est pas ajoutée.
  */
+import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { forgetFile } from './mediaFiles';
@@ -24,6 +26,18 @@ export async function pickPhotos(limit: number): Promise<ImagePicker.ImagePicker
   return result.canceled ? [] : result.assets;
 }
 
+/** Android 9 et avant voudrait un accès à tous les fichiers : pas d'appareil photo là-bas. */
+export const CAN_TAKE_PHOTO = Platform.OS !== 'android' || Number(Platform.Version) >= 29;
+
+export async function askCamera(): Promise<boolean> {
+  return (await ImagePicker.requestCameraPermissionsAsync()).granted;
+}
+
+export async function takePhoto(): Promise<ImagePicker.ImagePickerAsset[]> {
+  const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, exif: false });
+  return result.canceled ? [] : result.assets;
+}
+
 /**
  * Photo prête à partir : réduite et réenregistrée en JPEG. L'image est
  * reconstruite, ses métadonnées (lieu, date, appareil) ne suivent pas.
@@ -38,6 +52,6 @@ export async function preparePhoto(asset: { uri: string; width: number; height: 
     const { uri, width, height } = await image.saveAsync({ format: SaveFormat.JPEG, compress: QUALITY });
     return { uri, width, height };
   } finally {
-    await forgetFile(asset.uri);      // copie faite par le sélecteur, pas l'original
+    await forgetFile(asset.uri);      // copie faite pour l'app, pas l'original de la galerie
   }
 }

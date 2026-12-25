@@ -17,12 +17,15 @@ import { refreshSync } from '../services/phonebook';
 import { getPrefs, setPrefs, type Prefs } from '../services/prefs';
 import { shortDate } from '../services/dates';
 import { toE164 } from '../services/phone';
-import { getCachedConversations, refreshConversations } from '../services/conversationCache';
+import { getCachedConversations, markUnread, refreshConversations } from '../services/conversationCache';
+import { previewOf, receiveUnread, type Preview } from '../services/inbox';
+import { outbox } from '../services/outbox';
 import { unreadLabel, unreadSpoken } from '../services/unread';
 import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
 import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
 import { Stars } from '../components/Stars';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { SwipeRow } from '../components/SwipeRow';
 
 interface Conversation {
   conversation_id: string;
@@ -34,6 +37,7 @@ interface Conversation {
   last_message_at: string | null;
   contact_deleted?: boolean;
   unread_count?: number;       // absent si le serveur n'est pas à jour
+  marked_unread?: boolean;     // à la main, en la glissant (conversationCache.ts)
 }
 
 // Compte supprimé : la conversation ne vaut que par ce qui reste sur ce
@@ -69,6 +73,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
   const [offline, setOffline] = useState(false);
   const [book, setBook] = useState<ContactBook | null>(null);
   const [scores, setScores] = useState<Record<string, number>>({});   // conversation_id → score
+  const [previews, setPreviews] = useState<Record<string, Preview>>({});
   const [sort, setSort] = useState<Prefs['sort']>('recent');
   const catchUpRef = useRef<CatchUp | null>(null);
   const window = useWindowDimensions();
@@ -82,11 +87,12 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
   // position est redonnée une fois la liste mesurée, tant qu'on n'y a pas touché.
   const touched = useRef(false);
   useEffect(() => { touched.current = false; }, [hiding]);
-  useEffect(() => {
+  const hideAddBar = () => {
     if (hiding && listHeight > 0 && !touched.current) {
       listRef.current?.scrollToOffset({ offset: addBar, animated: false });
     }
-  }, [hiding, listHeight, addBar]);
+  };
+  useEffect(hideAddBar, [hiding, listHeight, addBar]);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -134,21 +140,54 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
     return () => { mounted = false; };
   }, []);
 
-  // Étoiles : après l'affichage de la liste, une conversation à la fois (chaque
-  // historique est déchiffré au premier passage, puis gardé en mémoire)
+  // Étoiles et aperçus : après l'affichage de la liste, une conversation à la fois
+  // (chaque historique est déchiffré au premier passage, puis gardé en mémoire).
+  // Puis les messages arrivés entre-temps, qui restent non lus.
   useEffect(() => {
     let current = true;
+    const read = async (c: Conversation) => {
+      const history = await getHistory(c.conversation_id).catch(() => []);
+      const waiting = await outbox.pending(c.conversation_id).catch(() => []);
+      return {
+        score: affinityScore(history, user!.id),
+        preview: previewOf(c, history, user!.id, waiting[waiting.length - 1]),
+      };
+    };
     (async () => {
-      const next: Record<string, number> = {};
+      const newScores: Record<string, number> = {};
+      const newPreviews: Record<string, Preview> = {};
       for (const c of conversations) {
-        const history = await getHistory(c.conversation_id).catch(() => []);
+        const { score, preview } = await read(c);
         if (!current) return;
-        next[c.conversation_id] = affinityScore(history, user!.id);
+        newScores[c.conversation_id] = score;
+        newPreviews[c.conversation_id] = preview;
       }
-      setScores(next);
+      // Remplacés, pas complétés : une conversation partie de la liste emporte les siens
+      setScores(newScores);
+      setPreviews(newPreviews);
+
+      for (const c of conversations.filter(x => x.unread_count)) {
+        // Répondre demandait parfois d'avoir d'abord lu le contact (Double Ratchet)
+        if (await receiveUnread(c, user!.id).catch(() => false)) outbox.kick();
+        if (!current) return;
+        // Relu même sans nouveauté : une passe précédente a pu finir entre-temps
+        const { score, preview } = await read(c);
+        if (!current) return;
+        setScores(prev => ({ ...prev, [c.conversation_id]: score }));
+        setPreviews(prev => ({ ...prev, [c.conversation_id]: preview }));
+      }
     })();
     return () => { current = false; };
   }, [conversations, user]);
+
+  // Un message éphémère quitte aussi la liste, à l'heure dite
+  useEffect(() => {
+    const ends = Object.values(previews).flatMap(p => (p.until ? [new Date(p.until).getTime()] : []));
+    if (ends.length === 0) return;
+    const wait = Math.max(0, Math.min(...ends) - Date.now()) + 500;
+    const timer = setTimeout(() => setConversations(list => [...list]), wait);
+    return () => clearTimeout(timer);
+  }, [previews]);
 
   const stars = useMemo(() => starsFor(scores), [scores]);
   const sorted = useMemo(() => {
@@ -219,43 +258,63 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
     }
   };
 
+  const toggleMark = ({ conversation_id: id, marked_unread }: Conversation) => {
+    setConversations(prev => prev.map(c =>
+      (c.conversation_id === id ? { ...c, marked_unread: !marked_unread } : c)));
+    markUnread(id, !marked_unread)
+      .catch((err: any) => console.warn('[Liste] Marque non enregistrée :', err.message));
+  };
+
   const renderItem = ({ item }: { item: Conversation }) => {
     const label = contactLabel(item, book);
-    const unread = item.unread_count ?? 0;
+    const count = item.unread_count ?? 0;
+    const unread = count > 0 || item.marked_unread;
     return (
-      <TouchableOpacity
-        style={[styles.item, unread > 0 && styles.itemUnread]}
-        onPress={() => onOpenConversation(item, book)}
-        accessibilityRole="button"
+      <SwipeRow
+        hint={item.marked_unread ? 'Lue' : 'Non lue'}
+        enabled={count === 0}
+        onSwipe={() => toggleMark(item)}
       >
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>
-            {item.contact_deleted ? '–' : label.replace(/^[+·]+/, '').charAt(0).toUpperCase()}
-          </Text>
-        </View>
-        <View style={styles.itemContent}>
-          <View style={styles.nameLine}>
-            <Text style={[styles.itemName, unread > 0 && styles.itemNameUnread]} numberOfLines={1}>{label}</Text>
-            <Stars count={stars[item.conversation_id] ?? 0} />
+        <TouchableOpacity
+          style={[styles.item, unread && styles.itemUnread]}
+          onPress={() => onOpenConversation(item, book)}
+          accessibilityRole="button"
+          accessibilityActions={count > 0 ? undefined
+            : [{ name: 'mark', label: item.marked_unread ? 'Marquer comme lue' : 'Marquer comme non lue' }]}
+          onAccessibilityAction={() => toggleMark(item)}
+        >
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>
+              {item.contact_deleted ? '–' : label.replace(/^[+·]+/, '').charAt(0).toUpperCase()}
+            </Text>
           </View>
-          <Text style={[styles.itemPreview, unread > 0 && styles.itemPreviewUnread]} numberOfLines={1}>
-            {item.contact_deleted ? 'Historique conservé sur ce téléphone'
-              : item.last_ciphertext ? '🔒 Message chiffré' : 'Démarrer la conversation'}
-          </Text>
-        </View>
-        <View style={styles.itemEnd}>
-          {item.last_message_at && (
-            <Text style={styles.itemTime}>{shortDate(item.last_message_at)}</Text>
-          )}
-          {unread > 0 && (
-            <View style={styles.count}>
-              <Text style={styles.countText} accessibilityLabel={unreadSpoken(unread)}>
-                {unreadLabel(unread)}
-              </Text>
+          <View style={styles.itemContent}>
+            <View style={styles.nameLine}>
+              <Text style={[styles.itemName, unread && styles.itemNameUnread]} numberOfLines={1}>{label}</Text>
+              <Stars count={stars[item.conversation_id] ?? 0} />
             </View>
-          )}
-        </View>
-      </TouchableOpacity>
+            <Text style={[styles.itemPreview, unread && styles.itemPreviewUnread]} numberOfLines={1}>
+              {item.contact_deleted ? 'Historique conservé sur ce téléphone'
+                : previews[item.conversation_id]?.text ?? ' '}
+            </Text>
+          </View>
+          <View style={styles.itemEnd}>
+            {item.last_message_at && (
+              <Text style={styles.itemTime}>{shortDate(item.last_message_at)}</Text>
+            )}
+            {count > 0 && (
+              <View style={styles.count}>
+                <Text style={styles.countText} accessibilityLabel={unreadSpoken(count)}>
+                  {unreadLabel(count)}
+                </Text>
+              </View>
+            )}
+            {count === 0 && item.marked_unread && (
+              <View style={styles.mark} accessible accessibilityLabel="Marquée non lue" />
+            )}
+          </View>
+        </TouchableOpacity>
+      </SwipeRow>
     );
   };
 
@@ -279,7 +338,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         key={hiding ? 'liste' : 'vide'}
         ref={listRef}
         data={sorted}
-        extraData={[stars, book, theme]}
+        extraData={[stars, previews, book, theme]}
         keyExtractor={(item) => item.conversation_id}
         renderItem={renderItem}
         keyboardShouldPersistTaps="handled"
@@ -287,6 +346,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         onScrollBeginDrag={() => { touched.current = true; }}
         contentContainerStyle={hiding && { minHeight: (listHeight || window.height) + addBar }}
         onLayout={e => setListHeight(e.nativeEvent.layout.height)}
+        onContentSizeChange={hideAddBar}
         snapToOffsets={hiding ? [0, addBar] : undefined}
         snapToStart={false}
         snapToEnd={false}
@@ -453,6 +513,7 @@ const useStyles = makeStyles(t => ({
     minWidth: 28, minHeight: 28, borderRadius: 14, paddingHorizontal: 8,
     alignItems: 'center', justifyContent: 'center', backgroundColor: t.border,
   },
+  mark: { width: 14, height: 14, margin: 7, borderRadius: 7, backgroundColor: t.textFaint },
   countText: { color: t.textSoft, fontSize: 16, fontWeight: '600' },
   section: {
     color: t.textSoft, fontSize: 13, fontWeight: '600', textTransform: 'uppercase',

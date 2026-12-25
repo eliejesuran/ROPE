@@ -13,7 +13,8 @@
  *           ROPE_BOT_DIR    (journal + trousseau, défaut $TMPDIR/rope-bot)
  *           ROPE_BOT_PHOTO  (JPEG envoyé quand on lui écrit « photo »)
  *           ROPE_BOT_VOICE  (M4A envoyé quand on lui écrit « vocal »)
- * Il répond en citant le message, et renvoie les photos et vocaux reçus.
+ * Il répond en citant le message, et renvoie les photos et vocaux reçus. Un
+ * message caché, ou « caché », reçoit une réponse cachée.
  */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -99,6 +100,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
         log(`fichier ouvert : ${bytes.length} octets, début ${Buffer.from(bytes.slice(0, 12)).toString('hex')}`);
         fs.writeFileSync(path.join(DIR, `recu.${content.kind === 'photo' ? 'jpg' : 'm4a'}`), bytes);
         await send(convId, { ...content, media: await seal(convId, bytes), quote });
+      } else if (content.hidden || /cach/i.test(content.text)) {
+        await send(convId, { kind: 'text', text: 'Le code du portail est 4821.', quote, hidden: true });
       } else if (photo && /photo/i.test(content.text)) {
         const media = await seal(convId, fs.readFileSync(photo));
         await send(convId, { kind: 'photo', text: 'Une photo pour toi', media, width: 1200, height: 900, quote });

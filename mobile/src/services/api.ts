@@ -159,9 +159,16 @@ export const api = {
   },
 
   messages: {
+    /** Vaut lecture : seulement pour une conversation ouverte. */
     get: (conversationId: string, before?: string) =>
       request<{ messages: any[] }>(
         `/api/messages/${conversationId}${before ? `?before=${before}` : ''}`
+      ),
+
+    /** Les mêmes messages, qui restent non lus (aperçu de la liste, inbox.ts). */
+    peek: (conversationId: string, before?: string) =>
+      request<{ messages: any[] }>(
+        `/api/messages/${conversationId}/peek${before ? `?before=${before}` : ''}`
       ),
 
     /** `clientId` : identifiant d'envoi. Renvoyé après une réponse perdue, il évite le doublon. */

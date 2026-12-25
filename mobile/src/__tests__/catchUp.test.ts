@@ -135,6 +135,18 @@ describe('fetchMissed', () => {
     expect(s.asked).toHaveLength(1);
   });
 
+  it('contact tout neuf, 130 messages jamais lus : tous, sans trou', async () => {
+    const s = server(130);
+    const r = await fetchMissed(s.page, [], undefined, undefined, read => read.length >= 130);
+    expect(ids(r.messages)).toEqual(ids(range(0, 130)));
+  });
+
+  it('sans historique local, s\'arrête dès que les non lus sont couverts', async () => {
+    const s = server(500);
+    await fetchMissed(s.page, [], undefined, undefined, read => read.length >= 60);
+    expect(s.asked).toHaveLength(2);
+  });
+
   it('historique local qui commence après la page : ne remonte pas avant lui', async () => {
     const s = server(500);
     await fetchMissed(s.page, [msg(480)]);
