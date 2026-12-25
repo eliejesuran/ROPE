@@ -112,6 +112,10 @@ const SCHEMA = `
   -- NULL = compte actif. Voir services/suspension.js.
   ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
 
+  -- Session en cours. Le numéro est écrit dans le jeton : l'augmenter ferme
+  -- toutes les sessions ouvertes. Jeton d'avant cette colonne : 0.
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+
   -- Push notification tokens (Sprint 3)
   CREATE TABLE IF NOT EXISTS device_tokens (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -144,7 +148,27 @@ const SCHEMA = `
     handled_at TIMESTAMPTZ
   );
 
+  -- Photos et messages vocaux, chiffrés par l'app avant l'envoi : le serveur n'a
+  -- pas la clé. Effacés dès réception. Hors sauvegardes (deploy/backup.sh).
+  -- « id » est tiré par l'app : un renvoi ne crée pas de deuxième copie.
+  CREATE TABLE IF NOT EXISTS media (
+    id UUID PRIMARY KEY,
+    owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id UUID REFERENCES messages(id) ON DELETE CASCADE,
+    size INTEGER NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL
+  );
+  -- Des octets chiffrés ne se compressent pas : inutile d'essayer
+  ALTER TABLE media ALTER COLUMN data SET STORAGE EXTERNAL;
+
   -- Indexes
+  CREATE INDEX IF NOT EXISTS idx_media_conversation ON media(conversation_id);
+  CREATE INDEX IF NOT EXISTS idx_media_message ON media(message_id);
+  CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner_id);
+  CREATE INDEX IF NOT EXISTS idx_media_expires ON media(expires_at);
   CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(blocked_id);
   CREATE INDEX IF NOT EXISTS idx_reports_reported ON reports(reported_id);
   CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, sent_at DESC);

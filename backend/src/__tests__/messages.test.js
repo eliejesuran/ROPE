@@ -90,8 +90,12 @@ describe('POST /api/messages avec clientId (renvoi après une coupure)', () => {
 
   it('rendu à l\'expéditeur seulement', async () => {
     await send(userA);
-    const list = async (u) => (await request(app).get(`/api/messages/${conversationId}`)
-      .set('Authorization', `Bearer ${u.token}`)).body.messages;
+    const list = async (u) => {
+      const res = await request(app).get(`/api/messages/${conversationId}`)
+        .set('Authorization', `Bearer ${u.token}`);
+      expect({ status: res.status, error: res.body.error }).toEqual({ status: 200 });
+      return res.body.messages;
+    };
     expect((await list(userA))[0].client_id).toBe(CLIENT_ID);
     expect((await list(userB))[0].client_id).toBeNull();
   });

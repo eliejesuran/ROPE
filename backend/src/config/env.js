@@ -59,7 +59,7 @@ function parseReviewAccounts(raw) {
   for (const entry of value.split(',')) {
     const [phone, code, ...rest] = entry.trim().split(':');
     if (rest.length || !phone || !code) {
-      throw new Error(`REVIEW_ACCOUNTS : entrée invalide « ${entry.trim()} » (format +numéro:code)`);
+      throw new Error('REVIEW_ACCOUNTS : entrée invalide (format +numéro:code)');   // jamais l'entrée : ce texte est journalisé
     }
     if (!E164.test(phone)) {
       throw new Error('REVIEW_ACCOUNTS : numéro au format E.164 attendu (ex. +32470000001)');
@@ -224,6 +224,10 @@ function checkEnv(env = process.env) {
     if (prefix.startsWith('+32') && !/^\d+$/.test(sender)) {
       warnings.push('SMS_SENDERS : la Belgique (+32) n\'accepte pas les expéditeurs alphanumériques, un numéro est nécessaire');
     }
+  }
+
+  if (env.SMS_MAX_PER_DAY && !/^[1-9]\d*$/.test(env.SMS_MAX_PER_DAY)) {
+    errors.push('SMS_MAX_PER_DAY : nombre entier attendu (ex. 500)');
   }
 
   const origins = allowedOrigins(env);

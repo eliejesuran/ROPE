@@ -92,13 +92,10 @@ describe('DELETE /api/account', () => {
     const { token } = await createUserAndLogin(app, '+32471111111');
     await request(app).delete('/api/account').set('Authorization', `Bearer ${token}`);
 
-    // The token is still valid JWT — but the user is deleted and excluded from contacts
-    // Attempting to use protected endpoints still works (JWT valid, user soft-deleted)
-    // This documents current Sprint 1 behaviour — Sprint 2 should handle post-delete token invalidation
     const res = await request(app)
       .get('/api/contacts/conversations')
       .set('Authorization', `Bearer ${token}`);
-    expect(res.status).toBe(200); // JWT still valid, returns empty list
+    expect(res.status).toBe(401);
   });
 
   it('requires authentication', async () => {

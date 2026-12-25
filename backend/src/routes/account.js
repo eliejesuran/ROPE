@@ -1,16 +1,16 @@
 // routes/account.js
 const express = require('express');
 const router = express.Router();
-const { authenticate } = require('../middleware/auth');
+const { authenticate, authenticateEvenDeleted } = require('../middleware/auth');
+const { dropClosedSessions } = require('../services/websocket');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
 
 const DISPLAY_NAME_MAX = 30;
 
-router.use(authenticate);
-
 // GDPR: full account deletion
-router.delete('/', async (req, res) => {
+router.delete('/', authenticateEvenDeleted, async (req, res) => {
+  if (req.accountDeleted) return res.json({ success: true });
   const userId = req.userId;
   const client = await pool.connect();
   try {
@@ -39,6 +39,14 @@ router.delete('/', async (req, res) => {
        WHERE m.conversation_id = c.id
          AND (c.participant_a = $1 OR c.participant_b = $1)
          AND m.sender_id IS DISTINCT FROM $1`,
+      [userId]
+    );
+
+    // Photos et messages vocaux en attente, dans les deux sens
+    await client.query(
+      `DELETE FROM media m
+       USING conversations c
+       WHERE m.conversation_id = c.id AND (c.participant_a = $1 OR c.participant_b = $1)`,
       [userId]
     );
 
@@ -79,6 +87,8 @@ router.delete('/', async (req, res) => {
 
     await client.query('COMMIT');
     logger.info('User account deleted (GDPR)', { userId });
+    Promise.resolve().then(dropClosedSessions)
+      .catch((err) => logger.error('WebSocket: closing sessions failed', { error: err.message }));
     res.json({ success: true, message: 'Your account and all data have been permanently deleted.' });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -88,6 +98,9 @@ router.delete('/', async (req, res) => {
     client.release();
   }
 });
+
+// Tout le reste demande un compte actif
+router.use(authenticate);
 
 // GDPR Art. 20 — data export (metadata only, content is E2E encrypted)
 router.get('/export', async (req, res) => {
@@ -144,10 +157,12 @@ router.patch('/display-name', async (req, res) => {
     // Caractères de contrôle et marques de sens d'écriture (qui permettent
     // d'afficher un autre nom que celui saisi) retirés
     const clean = displayName === null ? null : String(displayName ?? '')
-      .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      // Espaces invisibles (le liant des emoji composés, U+200D, est gardé)
+      .replace(/[\u200b\u2060-\u2064\ufeff\u115f\u1160\u3164\uffa0]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (clean !== null && (typeof displayName !== 'string' || !clean
+    if (clean !== null && (typeof displayName !== 'string' || !/[\p{L}\p{N}\p{P}\p{S}]/u.test(clean)
         || [...clean].length > DISPLAY_NAME_MAX)) {
       return res.status(400).json({ error: `Le nom doit compter de 1 à ${DISPLAY_NAME_MAX} caractères` });
     }

@@ -8,7 +8,8 @@ const isUuid = (value) => typeof value === 'string' && UUID_RE.test(value);
 /** Entier positif qui tient dans une colonne INTEGER. */
 const isId = (value) => Number.isInteger(value) && value >= 0 && value <= INT4_MAX;
 
-const isText = (value) => typeof value === 'string' && value.length > 0;
+/** Texte non vide. PostgreSQL refuse le caractère nul. */
+const isText = (value) => typeof value === 'string' && value.length > 0 && !value.includes('\0');
 
 /** Pour `router.param('userId', uuidParam)`. */
 function uuidParam(req, res, next, value) {

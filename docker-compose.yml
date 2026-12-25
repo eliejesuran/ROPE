@@ -9,7 +9,7 @@ services:
       POSTGRES_USER: rope_user
       POSTGRES_PASSWORD: devpassword_changeme
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"      # ce Mac seulement, pas le réseau local
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
     image: redis:7-alpine
     container_name: rope_redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

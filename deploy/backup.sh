@@ -38,7 +38,9 @@ base="$DEST/rope-$(date -u +%Y%m%d-%H%M%S)"
 # En cas d'échec, aucun fichier partiel ne reste : seul un .age complet compte.
 trap 'rm -f "$base.dump.age.part" "$base.env.age.part"' EXIT
 
-compose exec -T postgres pg_dump -U rope_user -d rope_db --format=custom \
+# Sans le contenu de « media » : photos et vocaux en transit, déjà sur le
+# téléphone de l'expéditeur, et lourds
+compose exec -T postgres pg_dump -U rope_user -d rope_db --format=custom --exclude-table-data=media \
   | age -r "$recipient" > "$base.dump.age.part"
 age -r "$recipient" -o "$base.env.age.part" "$ENV_FILE"
 

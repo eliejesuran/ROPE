@@ -54,6 +54,9 @@ services:
       context: ./backend
       dockerfile: Dockerfile.prod
     restart: unless-stopped
+    # Aucun droit système : un processus node, un port au-dessus de 1024
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,9 +76,11 @@ services:
       INFOBIP_BASE_URL: ${INFOBIP_BASE_URL:?INFOBIP_BASE_URL manquant dans .env.production}
       INFOBIP_API_KEY: ${INFOBIP_API_KEY:?INFOBIP_API_KEY manquant dans .env.production}
       SMS_SENDERS: ${SMS_SENDERS:-}
+      SMS_MAX_PER_DAY: ${SMS_MAX_PER_DAY:-500}
       ALLOWED_ORIGINS: https://${SITE_DOMAIN:?SITE_DOMAIN manquant dans .env.production}
       REVIEW_ACCOUNTS: ${REVIEW_ACCOUNTS:-}
       MODERATION_ALERT_PHONES: ${MODERATION_ALERT_PHONES:-}
+      MEDIA_TOTAL_MAX_MB: ${MEDIA_TOTAL_MAX_MB:-512}
     logging: *logging
 
   caddy:

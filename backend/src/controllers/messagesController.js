@@ -3,7 +3,14 @@ const { getIO, isOnline } = require('../services/websocket');
 const { sendPushNotifications } = require('../services/push');
 const { countUnread } = require('../services/unread');
 const { isUuid, isText } = require('../services/validate');
+const { canReach, otherParticipant } = require('../services/delivery');
+const media = require('../services/media');
+const { consume } = require('../services/quota');
 const logger = require('../services/logger');
+
+// Par compte et par jour. Un message ordinaire pèse moins de 1 ko, enregistrement compris
+const BYTES_MAX_PER_DAY = 20 * 1024 * 1024;
+const ROW_BYTES = 512;
 
 const TTL_MAX_S = 365 * 24 * 60 * 60;   // l'app propose 7 jours au plus
 
@@ -35,7 +42,7 @@ async function findSent(senderId, clientId) {
 // The server ONLY receives ciphertext + IV. It cannot decrypt the message.
 exports.sendMessage = async (req, res) => {
   try {
-    const { conversationId, ciphertext, iv, ratchetHeader, expiresIn, clientId } = req.body;
+    const { conversationId, ciphertext, iv, ratchetHeader, expiresIn, clientId, mediaId } = req.body;
     const senderId = req.userId;
 
     if (!conversationId || !ciphertext || !iv) {
@@ -56,17 +63,13 @@ exports.sendMessage = async (req, res) => {
     if (clientId != null && !isUuid(clientId)) {
       return res.status(400).json({ error: 'clientId must be a UUID' });
     }
+    if (mediaId != null && !isUuid(mediaId)) {
+      return res.status(400).json({ error: 'mediaId must be a UUID' });
+    }
 
     // Verify sender is a participant in this conversation
-    const { rows: convRows } = await pool.query(
-      `SELECT id, participant_a, participant_b FROM conversations
-       WHERE id = $1 AND (participant_a = $2 OR participant_b = $2)`,
-      [conversationId, senderId]
-    );
-
-    if (!convRows.length) {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
+    const recipientId = await otherParticipant(conversationId, senderId);
+    if (!recipientId) return res.status(403).json({ error: 'Forbidden' });
 
     // Réponse perdue en route, l'app renvoie : même message, même réponse. Avant
     // le contrôle des blocages : un message déjà parti n'est pas « refusé »
@@ -83,24 +86,23 @@ exports.sendMessage = async (req, res) => {
       if (existing) return already(existing);
     }
 
-    const conv = convRows[0];
-    const recipientId = conv.participant_a === senderId
-      ? conv.participant_b
-      : conv.participant_a;
-
-    // Blocage dans un sens ou dans l'autre, destinataire suspendu ou compte
-    // supprimé : le message n'est ni stocké ni acheminé (même réponse, rien ne
-    // trahit la suspension)
-    const { rows: blockRows } = await pool.query(
-      `SELECT 1 FROM blocks
-       WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)
-       UNION ALL
-       SELECT 1 FROM users WHERE id = $2 AND (suspended_at IS NOT NULL OR deleted_at IS NOT NULL)
-       LIMIT 1`,
-      [senderId, recipientId]
-    );
-    if (blockRows.length) {
+    if (!(await canReach(senderId, recipientId))) {
       return res.status(403).json({ error: 'Message impossible à envoyer' });
+    }
+
+    // Le disque est partagé par tous. Redis en panne : on laisse passer
+    const size = ROW_BYTES + ciphertext.length + iv.length + (ratchetHeader?.length ?? 0);
+    const used = await consume(`messages:bytes:${senderId}`, size).catch((err) => {
+      logger.warn('messages : quota indisponible', { error: err.message });
+      return 0;
+    });
+    if (used > BYTES_MAX_PER_DAY) {
+      return res.status(429).json({ error: 'Trop de messages envoyés aujourd\'hui. Réessayez demain.' });
+    }
+
+    // Photo ou vocal purgé avant l'envoi du message : l'app renvoie le fichier
+    if (mediaId && !(await media.belongsTo(mediaId, senderId, conversationId))) {
+      return res.status(410).json({ error: 'Fichier à renvoyer' });
     }
 
     // Store ciphertext only — server is blind to content
@@ -119,6 +121,7 @@ exports.sendMessage = async (req, res) => {
     if (!msgRows.length) return already(await findSent(senderId, clientId));
 
     const message = msgRows[0];
+    if (mediaId) await media.attach(mediaId, message.id, message.expires_at);
 
     // Real-time delivery via WebSocket
     const io = getIO();
@@ -158,7 +161,8 @@ exports.getMessages = async (req, res) => {
 
     const pageSize = Number(limit);
     const beforeDate = before === undefined ? null : new Date(before);
-    if (!Number.isInteger(pageSize) || pageSize < 1 || Number.isNaN(beforeDate?.getTime())) {
+    if (!Number.isInteger(pageSize) || pageSize < 1 || Number.isNaN(beforeDate?.getTime())
+        || beforeDate?.getTime() < 0) {
       return res.status(400).json({ error: 'limit ou before invalide' });
     }
 
@@ -211,6 +215,7 @@ exports.deleteMessage = async (req, res) => {
     );
 
     if (!rowCount) return res.status(404).json({ error: 'Message not found or not yours' });
+    await pool.query('DELETE FROM media WHERE message_id = $1', [messageId]);
 
     res.json({ success: true });
   } catch (err) {

@@ -238,10 +238,17 @@ describe('GET /api/keys/identity/:userId', () => {
     const { token: aliceToken, user: alice } = await createUserAndLogin(app, '+32471000001');
     const { token: bobToken } = await createUserAndLogin(app, '+32471000002');
     await request(app).put('/api/keys/bundle').set('Authorization', `Bearer ${aliceToken}`).send(BUNDLE);
-
-    const res = await request(app)
+    const identity = (token) => request(app)
       .get(`/api/keys/identity/${alice.id}`)
-      .set('Authorization', `Bearer ${bobToken}`);
+      .set('Authorization', `Bearer ${token}`);
+
+    // La sienne, toujours ; celle d'un autre, avec une conversation
+    expect((await identity(aliceToken)).status).toBe(200);
+    expect((await identity(bobToken)).status).toBe(403);
+    await request(app).post('/api/contacts/find').set('Authorization', `Bearer ${bobToken}`)
+      .send({ phone: '+32471000001' });
+
+    const res = await identity(bobToken);
     expect(res.status).toBe(200);
     expect(res.body.ikPub).toBe(BUNDLE.ikPub);
 
@@ -253,6 +260,8 @@ describe('GET /api/keys/identity/:userId', () => {
   it('returns 404 when the user has no bundle', async () => {
     const { token } = await createUserAndLogin(app, '+32471000001');
     const { user: stranger } = await createUserAndLogin(app, '+32471000002');
+    await request(app).post('/api/contacts/find').set('Authorization', `Bearer ${token}`)
+      .send({ phone: '+32471000002' });
     const res = await request(app)
       .get(`/api/keys/identity/${stranger.id}`)
       .set('Authorization', `Bearer ${token}`);

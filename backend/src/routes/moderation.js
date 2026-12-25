@@ -6,12 +6,14 @@ const { authenticate } = require('../middleware/auth');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
 const { notifyNewReport } = require('../services/moderationAlerts');
-const { isUuid } = require('../services/validate');
+const { isUuid, isText } = require('../services/validate');
+const { consume } = require('../services/quota');
 
 router.use(authenticate);
 
 const REASONS = ['harassment', 'spam', 'illegal', 'other'];
 const DETAILS_MAX = 500;
+const REPORTS_MAX_PER_DAY = 20;   // par compte : chacun prévient les modérateurs
 
 /**
  * POST /api/moderation/reports
@@ -30,8 +32,8 @@ router.post('/reports', async (req, res) => {
     if (!REASONS.includes(reason)) {
       return res.status(400).json({ error: 'Motif de signalement invalide' });
     }
-    if (details !== undefined && details !== null &&
-        (typeof details !== 'string' || details.length > DETAILS_MAX)) {
+    if (details !== undefined && details !== null && details !== '' &&
+        (!isText(details) || details.length > DETAILS_MAX)) {
       return res.status(400).json({ error: `Précisions : texte de ${DETAILS_MAX} caractères maximum` });
     }
 
@@ -43,6 +45,12 @@ router.post('/reports', async (req, res) => {
     if (!rows.length) return res.status(403).json({ error: 'Forbidden' });
 
     const reportedId = rows[0].participant_a === userId ? rows[0].participant_b : rows[0].participant_a;
+
+    // Redis en panne : le signalement passe
+    const used = await consume(`reports:${userId}`).catch(() => 0);
+    if (used > REPORTS_MAX_PER_DAY) {
+      return res.status(429).json({ error: 'Trop de signalements aujourd\'hui. Écrivez à support@ropeapp.eu.' });
+    }
 
     const { rows: inserted } = await pool.query(
       `INSERT INTO reports (reporter_id, reported_id, conversation_id, reason, details)

@@ -4,6 +4,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const logger = require('./services/logger');
 const { allowedOrigins, trustProxy } = require('./config/env');
+const { clientKey } = require('./services/clientKey');
 
 const authRoutes = require('./routes/auth');
 const messageRoutes = require('./routes/messages');
@@ -12,6 +13,7 @@ const accountRoutes = require('./routes/account');
 const keysRoutes = require('./routes/keys');
 const pushRoutes = require('./routes/push');
 const moderationRoutes = require('./routes/moderation');
+const mediaRoutes = require('./routes/media');
 
 function createApp() {
   const app = express();
@@ -37,11 +39,15 @@ function createApp() {
     app.use(rateLimit({
       windowMs: 15 * 60 * 1000,
       max: 1000,
+      keyGenerator: clientKey,
       standardHeaders: true,
       legacyHeaders: false,
       message: { error: 'Trop de demandes. Réessayez dans quelques minutes.' },
     }));
   }
+
+  // Photos et messages vocaux : lit elle-même son corps, après l'authentification
+  app.use('/api/media', mediaRoutes);
 
   // Un message chiffré dépasse vite 10 ko (base64, accents, emoji)
   app.use('/api/messages', express.json({ limit: '64kb' }));

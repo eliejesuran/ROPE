@@ -2,6 +2,8 @@ const cron = require('node-cron');
 const { pool } = require('../models/db');
 const logger = require('./logger');
 const { remindPendingReports } = require('./moderationAlerts');
+const { purgeExpiredMedia } = require('./media');
+const { dropClosedSessions } = require('./websocket');
 
 /** Efface le contenu des messages éphémères arrivés à expiration. */
 async function purgeExpiredMessages() {
@@ -34,6 +36,26 @@ async function purgeHandledReports() {
   return rowCount;
 }
 
+const DELETED_KEEP_DAYS = 30;
+
+/**
+ * Un message effacé ne garde que ses dates et son auteur, 30 jours. La
+ * conversation, elle, reste visible des deux côtés : ce que le contact avait
+ * reçu est toujours sur son téléphone.
+ */
+async function purgeDeletedMessages() {
+  await pool.query(
+    `UPDATE conversations c SET created_by = NULL
+     WHERE created_by IS NOT NULL AND EXISTS (
+       SELECT 1 FROM messages m WHERE m.conversation_id = c.id
+         AND m.deleted_at < NOW() - make_interval(days => $1))`,
+    [DELETED_KEEP_DAYS]
+  );
+  const { rowCount } = await pool.query(
+    'DELETE FROM messages WHERE deleted_at < NOW() - make_interval(days => $1)', [DELETED_KEEP_DAYS]);
+  return rowCount;
+}
+
 function schedule(expression, label, job, options) {
   cron.schedule(expression, async () => {
     try {
@@ -47,9 +69,12 @@ function schedule(expression, label, job, options) {
 
 function startCronJobs() {
   schedule('* * * * *', 'purge expired messages', purgeExpiredMessages);
+  schedule('* * * * *', 'purge expired media', purgeExpiredMedia);
   schedule('*/10 * * * *', 'purge expired OTP codes', purgeExpiredOtpCodes);
+  schedule('* * * * *', 'close dead sessions', dropClosedSessions);
+  schedule('5 4 * * *', 'purge deleted messages', purgeDeletedMessages);
   schedule('15 4 * * *', 'purge handled reports', purgeHandledReports);
   schedule('0 9 * * *', 'remind pending reports', remindPendingReports, { timezone: 'Europe/Brussels' });
 }
 
-module.exports = { startCronJobs, purgeExpiredMessages, purgeExpiredOtpCodes, purgeHandledReports };
+module.exports = { startCronJobs, purgeExpiredMessages, purgeExpiredOtpCodes, purgeHandledReports, purgeDeletedMessages };

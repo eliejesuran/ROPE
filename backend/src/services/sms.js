@@ -29,9 +29,7 @@ const FAILED_STATUS_GROUPS = new Set(['UNDELIVERABLE', 'EXPIRED', 'REJECTED']);
 
 async function sendOtp(phoneNumber, otp) {
   if (process.env.OTP_BYPASS_ENABLED === 'true') {
-    logger.warn('[DEV MODE] SMS not sent. OTP returned in API response.', {
-      phoneLast4: phoneNumber.slice(-4),
-    });
+    logger.warn('[DEV MODE] SMS not sent. OTP returned in API response.');
     return { success: true, dev: true };
   }
 

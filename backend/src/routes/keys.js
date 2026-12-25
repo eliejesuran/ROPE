@@ -7,6 +7,7 @@ const { consume } = require('../services/quota');
 const { isUuid, isId, isText, uuidParam } = require('../services/validate');
 
 const OPK_MAX_PER_UPLOAD = 100;
+const OPK_MAX_STORED = 200;    // par compte : l'app en garde une dizaine
 const OPK_MAX_PER_PAIR = 5;   // par jour : une conversation en demande une, plus une par réinstallation
 
 router.use(authenticate);
@@ -27,6 +28,15 @@ async function mayTakeOneTimeKey(callerId, targetId) {
     logger.warn('keys/bundle : quota indisponible', { error: err.message });
     return true;
   }
+}
+
+async function haveConversation(a, b) {
+  const { rows } = await pool.query(
+    `SELECT 1 FROM conversations
+     WHERE (participant_a = $1 AND participant_b = $2) OR (participant_a = $2 AND participant_b = $1)`,
+    [a, b]
+  );
+  return rows.length > 0;
 }
 
 // ── Upload key bundle ─────────────────────────────────────────────────────────
@@ -76,7 +86,9 @@ router.put('/bundle', async (req, res) => {
       [req.userId, ikPub, ikSigningPub, spkPub, spkSig, spkId]
     );
 
-    if (opks.length > 0) {
+    const { rows: [stored] } = await pool.query(
+      'SELECT COUNT(*)::int AS n FROM one_time_prekeys WHERE user_id = $1', [req.userId]);
+    if (opks.length > 0 && stored.n + opks.length <= OPK_MAX_STORED) {
       const values = opks.map((_, i) => `($1, $${2 + i * 2}, $${3 + i * 2})`).join(', ');
       const params = [req.userId];
       opks.forEach(({ id, pub }) => params.push(id, pub));
@@ -97,8 +109,12 @@ router.put('/bundle', async (req, res) => {
 // Used to detect identity changes (reinstall / new device): the client
 // compares this against the IK pinned at session establishment and resets
 // the session when they differ.
+// Réservé, comme les clés, à ceux qui ont une conversation avec ce compte.
 router.get('/identity/:userId', async (req, res) => {
   try {
+    if (req.params.userId !== req.userId && !(await haveConversation(req.userId, req.params.userId))) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const { rows } = await pool.query(
       'SELECT ik_pub FROM device_keys WHERE user_id = $1',
       [req.params.userId]
@@ -117,12 +133,7 @@ router.get('/bundle/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
 
-    const { rows: convRows } = await pool.query(
-      `SELECT 1 FROM conversations
-       WHERE (participant_a = $1 AND participant_b = $2) OR (participant_a = $2 AND participant_b = $1)`,
-      [req.userId, userId]
-    );
-    if (convRows.length === 0) return res.status(403).json({ error: 'Forbidden' });
+    if (!(await haveConversation(req.userId, userId))) return res.status(403).json({ error: 'Forbidden' });
 
     const { rows: keyRows } = await pool.query(
       'SELECT ik_pub, ik_signing_pub, spk_pub, spk_sig, spk_id FROM device_keys WHERE user_id = $1',
