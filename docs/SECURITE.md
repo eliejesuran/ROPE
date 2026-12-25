@@ -75,6 +75,19 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 - Tant que le contact ne l'a pas touché, le contenu n'apparaît ni dans la conversation, ni dans la liste, ni dans une citation, et ne se copie pas. Il se recache quand on quitte la conversation ou l'app.
 - C'est une discrétion d'affichage contre un regard par-dessus l'épaule, pas un verrou : le contact peut l'ouvrir, le relire et en faire une capture. Ne rien promettre de plus dans les textes.
 
+## Groupes (`groupCrypto.ts`, `groupStore.ts`, `groups.ts` ; `backend/src/services/groups.js`)
+
+- **Contenu chiffré une fois**, par une clé tirée au hasard, puis cette clé chiffrée pour **chaque** membre par une session à lui (X3DH, puis une chaîne à sens unique). Le serveur reçoit un texte illisible et une enveloppe par membre. L'enveloppe porte aussi l'empreinte du contenu, le groupe et le message : le serveur ne peut ni les mélanger ni les rejouer ailleurs.
+- **Sessions d'envoi** refaites après 45 messages ou 7 jours, et quand un membre change de téléphone, ou part puis revient. À la réception, les 3 dernières de chaque membre sont gardées. Première session : environ 0,1 s par membre, l'écran reste utilisable.
+- **Qui est dans le groupe : c'est le serveur qui le dit.** Il connaît les membres, les administrateurs et le réglage silencieux. **Limite connue** : un serveur malveillant pourrait ajouter un membre. Il ne peut pas le faire en cachette, chaque téléphone écrit « X a rejoint le groupe ». Il ne lirait que la suite, jamais les anciens messages.
+- **Nom du groupe et descriptions** : messages comme les autres, chiffrés, marqués `silent` (ni bulle, ni notification, ni non lu). Le nom d'un membre qui n'est pas administrateur est ignoré. Le plus récent gagne, et une date en avance est ramenée à l'heure du serveur. Un nouveau venu reçoit le nom de celui qui l'ajoute ; à défaut, d'un autre administrateur.
+- **`version`** augmente à chaque changement de membre et accompagne chaque envoi. Si elle n'est plus la bonne, le serveur refuse (409) : l'app relit la liste et rechiffre. Un exclu ne reçoit donc jamais un message écrit après son départ, et un nouveau venu n'en manque pas.
+- **Un seul chemin de réception** : l'événement temps réel ne contient que `{groupId}`. L'app lit `GET /messages`, déchiffre, range, puis `POST /messages/read` efface ses enveloppes. Rien n'est perdu si elle est fermée au milieu.
+- **Arrivé et parti** : un nouveau membre ne voit pas les anciens messages, un membre retiré garde ceux qu'il a déjà reçus, en lecture seule.
+- **Durée** : contenu effacé dès que tous l'ont reçu, 90 jours au plus ; auteur et date, 30 jours. Photos et vocaux : dès que tous les ont reçus, 14 jours au plus. Au-delà de 100 Mo en attente, les plus anciens fichiers de groupe cèdent leur place.
+- **Règles** (toutes vérifiées par le serveur) : 30 membres, 100 groupes par compte, 20 créations et 200 ajouts par jour. On n'ajoute que quelqu'un avec qui l'on a une conversation, sans blocage entre les deux, et dont l'app connaît les groupes (`users.groups_ready`). Le dernier administrateur parti, le plus ancien membre le devient. Un groupe vide est effacé.
+- **Blocage** : la personne bloquée reste dans le groupe, celui qui a bloqué ne reçoit plus ses messages. Rien ne le lui dit.
+
 ## Aperçu dans la liste (`inbox.ts`)
 
 - La liste affiche le début du dernier message : elle doit donc le déchiffrer. Elle lit les non lus par `GET /api/messages/:id/peek`, qui ne marque rien comme lu, et range les textes dans `messageStore`.
@@ -87,8 +100,8 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 
 - **Un compte, une session** : le jeton porte un numéro (`users.token_version`). Se connecter ailleurs, se déconnecter ou supprimer son compte ferme la précédente : API, connexion temps réel, notifications. Un compte suspendu perd sa connexion ouverte en une minute au plus (`cron.js`).
 - **Code SMS** : 5 essais par code, comptés avant la comparaison ; 5 codes par 10 min et 10 par jour et par numéro (20 pour un compte de revue) ; `SMS_MAX_PER_DAY` tous numéros confondus. Redis en panne = aucun code envoyé.
-- **Limites par adresse** : en IPv6, comptées par bloc /64 (`services/clientKey.js`).
-- **Plafonds par compte** : messages 20 Mo par jour, fichiers en attente 100 Mo et 3 envois à la fois, 20 signalements par jour, 5 appareils notifiés, 200 clés à usage unique, 5 connexions temps réel.
+- **Limites par adresse** : en IPv6, comptées par bloc /64 (`services/clientKey.js`). Le plafond général (1 000 demandes par quart d'heure) compte par **session** quand on est connecté : une famille en Wi-Fi partage une adresse.
+- **Plafonds par compte** : messages 20 Mo par jour, fichiers en attente 100 Mo et 3 envois à la fois, 20 signalements par jour, 5 appareils notifiés, 100 groupes, 200 clés à usage unique, 5 connexions temps réel.
 - **Sur le téléphone** (`login.ts`) : changer de compte n'efface les données du précédent qu'une fois le code accepté. Une app fraîchement installée demande toujours un code, même si le trousseau iOS a survécu à une suppression.
 
 ## Session et clés renouvelées (`upkeep.ts`)
@@ -113,7 +126,7 @@ Un ratchet est par nature fragile à la désynchronisation : si un participant r
 - Numéro hashé HMAC-SHA256 + pepper (jamais stocké en clair)
 - `DELETE /api/account` : `phone_hash` → `DELETED_<id>`, ciphertext effacé
 - Suppression côté contact : le serveur efface tout, mais les messages **déjà reçus restent sur le téléphone du contact** (annoncé sur `supprimer-mon-compte.html`). Il voit la conversation « Compte supprimé », en lecture seule, et peut la supprimer (menu ⋯). `GET /api/contacts/conversations` la rend avec `contact_deleted: true`, sans nom ni numéro
-- Export (art. 20) : un **fichier JSON** (compte, conversations, nombre de messages). Le texte des messages n'y est pas : le serveur ne peut pas le lire
+- Export (art. 20) : un **fichier JSON** (compte, conversations, groupes, nombre de messages). Le texte des messages n'y est pas : le serveur ne peut pas le lire
 - Logs : UUID seulement, jamais de PII
 - Hébergement : UpCloud Oy (entreprise finlandaise, ISO 27001), serveur à Francfort (Allemagne, UE, zone DE-FRA1)
 

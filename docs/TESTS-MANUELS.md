@@ -68,6 +68,25 @@ Les **deux** iPhone doivent avoir la nouvelle version : l'ancienne affiche un te
 
 Au simulateur : au premier enregistrement, macOS demande d'autoriser le micro du Mac. Tant qu'on n'a pas répondu, tous les modules Expo de l'app attendent (rien ne s'enregistre plus).
 
+## Groupes
+Les **deux** iPhone doivent avoir la nouvelle version, et l'avoir ouverte une fois après la mise à jour du serveur. Avec deux téléphones, un groupe de deux suffit ; à plusieurs, voir les robots plus bas.
+1. « ＋ Groupe » en haut de la liste → nom, description facultative, membres → « Créer le groupe ». L'autre iPhone le voit apparaître, avec son nom. Un contact dont l'app n'est pas à jour → « mettez d'abord ROPE à jour »
+2. Écrire, répondre, envoyer une photo et un vocal, un message caché, un éphémère → même comportement qu'à deux, avec le nom de l'auteur en couleur
+3. ⋯ → « Votre description » → « Papa de Léo » : elle apparaît chez l'autre, en petit, à côté du nom. La vider l'enlève
+4. ⋯ → « Groupe en silencieux » → l'autre écrit : pas de notification, pas de pastille sur l'icône, compteur **gris** dans la liste et 🔕
+5. ⋯ → « Télécharger les photos » coupé → l'autre envoie une photo : « 📷 Toucher pour télécharger », avec sa taille
+6. Toucher un membre → « Nommer administrateur » : lui aussi peut renommer, ajouter, retirer. Un simple membre ne voit pas ces choix
+7. Retirer un membre → il garde ses anciens messages, en lecture seule, et ne reçoit rien de la suite. Le rajouter → il reçoit de nouveau, sans ce qui s'est écrit en son absence
+8. Seul administrateur, quitter → le plus ancien membre le devient. « Quitter, garder l'historique », puis « Supprimer la conversation » dans ⋯
+9. Mode avion : écrire dans le groupe → 🕓, puis part au retour du réseau
+10. Notification d'un message de groupe, app fermée → la toucher ouvre le groupe
+
+À plusieurs, avec le simulateur : un robot par membre, chacun son numéro, son nom et son dossier (`mobile/`, backend local lancé).
+```bash
+ROPE_BOT=1 ROPE_BOT_NAME=Paul ROPE_BOT_PHONE=+32499000101 ROPE_BOT_DIR=/tmp/bot-paul npx jest src/__tests__/devBot.test.ts --testTimeout=99999999
+```
+Dans le groupe : « Paul, bonjour » ou « bonjour tous » les fait répondre ; « Paul description Tonton », « Paul nomme Vacances », « Paul retire Léa », « Paul ajoute Léa », « Paul photo », « Paul quitte ».
+
 ## Export RGPD
 1. Ouvrir le menu `⋯` → « Exporter mes données (RGPD) »
 2. La feuille de partage s'ouvre avec `rope-export-AAAA-MM-JJ.json` → « Enregistrer dans Fichiers » → l'ouvrir : compte, conversations, nombre de messages

@@ -13,6 +13,7 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 
 - **Production** : API `https://api.ropeapp.eu`, site `https://ropeapp.eu`. Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` se connectent, aucun SMS envoyé.
 - **Messages cachés** : une app d'avant cette version affiche « demande une version plus récente » à la place. Mettre à jour **les deux** iPhone, après le serveur (nouvelle route `peek` : sans elle, la liste dit seulement « Nouveau message »).
+- **Groupes** : écrits et essayés en local le 25/12, **pas encore en ligne**. Ordre : sauvegarde, serveur (les tables se créent seules), site (politique de confidentialité), puis build pour les deux iPhone. On ne peut ajouter que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
 - **iOS** : build interne (profil `preview`) pour 2 iPhone, à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
 - **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
@@ -22,17 +23,17 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 ```bash
 docker compose up -d && curl http://localhost:3000/health      # backend local, OTP 123456
 cd mobile && npx expo start --dev-client                       # adresse du backend déduite de Metro, port 3000
-cd backend && npm test                                         # 288 tests, ~1 min. ⚠ vide la base locale
-cd mobile && npx jest && npx tsc --noEmit                      # 534 tests + types
+cd backend && npm test                                         # 348 tests, ~1 min. ⚠ vide la base locale
+cd mobile && npx jest && npx tsc --noEmit                      # 599 tests + types
 cd mobile && npx expo-doctor                                   # après tout changement de dépendance, puis ouvrir l'app
 ```
 
-- Lancer les quatre vérifications en parallèle, dans un seul appel. Tests backend plus rapides (30 s) et sans vider la base locale : trois lots sur des bases à part (`unread contacts auth sms session limits` · `bugsConnus messages.test suspension keys health push` · `account moderation cron config crypto security media clientKey`), `TEST_DB=rope_test_1 TEST_REDIS_DB=1 npx jest --runInBand --forceExit <fichiers>` (`docker exec rope_postgres createdb -U rope_user rope_test_1` la première fois). Deux lots ne partagent jamais une base ; `*.unit.test.js` n'en ont pas besoin.
-- Contact de test qui répond tout seul : `ROPE_BOT=1 npx jest src/__tests__/devBot.test.ts --testTimeout=99999999` (compte `+32499000099`, options en tête du fichier). Il répond en citant, renvoie les photos et vocaux reçus, répond caché à un message caché ou à « caché », en envoie sur « photo » ou « vocal » (`ROPE_BOT_PHOTO`, `ROPE_BOT_VOICE`), et une adresse web sur « lien ». Bout en bout réel : `ROPE_LIVE=1 npx jest src/__tests__/live.test.ts`.
+- Lancer les quatre vérifications en parallèle, dans un seul appel. Tests backend plus rapides (30 s) et sans vider la base locale : quatre lots sur des bases à part (`unread contacts auth sms session limits` · `bugsConnus messages.test suspension keys health push` · `account moderation cron config crypto security media clientKey` · `groups`), `TEST_DB=rope_test_1 TEST_REDIS_DB=1 npx jest --runInBand --forceExit <fichiers>` (`docker exec rope_postgres createdb -U rope_user rope_test_1` la première fois). Deux lots ne partagent jamais une base ; `*.unit.test.js` n'en ont pas besoin.
+- Contact de test qui répond tout seul : `ROPE_BOT=1 npx jest src/__tests__/devBot.test.ts --testTimeout=99999999` (compte `+32499000099`, options en tête du fichier). Il répond en citant, renvoie les photos et vocaux reçus, répond caché à un message caché ou à « caché », en envoie sur « photo » ou « vocal » (`ROPE_BOT_PHOTO`, `ROPE_BOT_VOICE`), et une adresse web sur « lien ». Groupe à plusieurs : un robot par membre (`ROPE_BOT_NAME`, `ROPE_BOT_PHONE`, `ROPE_BOT_DIR`), ordres dans [TESTS-MANUELS.md](docs/TESTS-MANUELS.md#groupes). Bout en bout réel : `ROPE_LIVE=1 npx jest src/__tests__/live.test.ts`.
 - `Cannot find module` côté backend après un `npm install` : `docker compose rm -sf backend && docker compose up -d backend` (volume anonyme `/app/node_modules`).
 - `EXPO_PUBLIC_API_URL` dans `mobile/.env` : seulement pour un backend distant, puis `expo start --clear`.
 - Module natif ajouté ou mis à jour : simulateur = `cd mobile/ios && LANG=en_US.UTF-8 pod install` puis recompiler ; iPhone = nouveau `eas build`. `expo prebuild` réécrit les scripts `ios`/`android` de `package.json` : les remettre à `expo start --ios/--android`.
-- Simulateur piloté par outil : la frappe continue 2 à 4 s après le retour de la commande. Attendre avant de lire le champ, sinon des lettres paraissent perdues.
+- Simulateur piloté par outil : la frappe continue 2 à 4 s après le retour de la commande. Attendre avant de lire le champ, sinon des lettres paraissent perdues. Sans champ actif, « r » recharge l'app et « i » ouvre l'inspecteur. Le clavier corrige les mots (« ajoute » devient « stoute »).
 - Premier vocal au simulateur : macOS demande le micro du Mac. Sans réponse, tous les modules Expo de l'app attendent (surnom non enregistré, etc.) : relancer l'app.
 - Notification au simulateur (il n'en reçoit pas de vraie) : `xcrun simctl push <udid> be.eliejesuran.rope fichier.json`, voir [TESTS-MANUELS.md](docs/TESTS-MANUELS.md).
 - CI GitHub Actions à chaque push (backend, types, jest mobile).
@@ -47,6 +48,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - Toute nouvelle donnée locale : fichier chiffré (`secureFiles`), et effacée par `wipeAllCryptoState()` (copie en mémoire : `onWipe`).
 - Photo, vocal, réponse : `encodeContent`/`decodeContent` (`content.ts`). Jamais `plaintext` affiché tel quel. Nouveau genre de message : les apps installées l'affichent « demande une version plus récente », donc serveur et deux téléphones d'abord.
 - Un message reçu se déchiffre par `openReceived` (`inbox.ts`), jamais directement : la liste et la conversation peuvent vouloir le même au même moment. La liste ne crée ni ne refait jamais de session.
+- **Groupe** : clé du contenu chiffrée pour chaque membre (`groupCrypto.ts`). Nom et descriptions passent par `outbox.add` avec `silent`, jamais en clair au serveur. Réception par `receiveGroup`/`receiveUnreadGroup` seulement ; l'événement temps réel ne porte que `{groupId}`. Tout envoi porte `version` : 409 = relire les membres et rechiffrer.
 - Message caché : afficher par `summary()` ou après le toucher, jamais `content.text` dans un aperçu, une citation ou une copie. Discrétion d'affichage, pas un verrou : ne pas promettre plus.
 - Copie lisible d'une photo ou d'une voix (`cache/`) : effacée par `forgetFile` dès qu'elle a servi. Nouveau module natif qui écrit des fichiers : son dossier va dans `NATIVE_DIRS` (`mediaFiles.ts`).
 - SecureStore est limité à 2 048 octets par valeur.
@@ -58,6 +60,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - Toute entrée passe par `services/validate.js` avant une requête SQL. Un gestionnaire WebSocket ne lit jamais `payload` dans sa signature : l'erreur arrêterait le serveur.
 - Message pour l'utilisateur : `UserError`, en français. Restent en anglais, car les apps installées les comparent : `No X3DH init found`, `Invalid token`, `Authentication required`.
 - **Non lu** = ni `delivered_at` ni `read_at` (`services/unread.js`). `GET /api/messages/:id` vaut lecture : jamais en arrière-plan, où l'on prend `/api/messages/:id/peek`. La marque « non lue » posée à la main reste sur le téléphone (`markUnread`).
+- **Membres d'un groupe** : toute écriture passe par `enter()` (`services/groups.js`), qui verrouille le groupe, et tout changement de membre augmente `version`. Un groupe garde toujours un administrateur (`repair`).
 - **Un compte, une session** : se connecter ailleurs, se déconnecter ou supprimer son compte augmente `users.token_version` et ferme l'ancienne (`services/session.js`). Jamais de `jwt.verify` ailleurs.
 - Tout ce qu'un compte peut créer a un plafond (messages, fichiers, clés, signalements, jetons) : en prévoir un pour toute nouveauté, testé dans `limits.test.js`.
 - Table `media` : effacée dès réception, exclue des sauvegardes, plafonnée (`MEDIA_TOTAL_MAX_MB`). Toute nouvelle façon d'effacer un message efface aussi son fichier.
@@ -85,7 +88,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - Adresse web dans un message : `LinkedText`. `http(s)` seulement, et le lien ouvre toujours l'adresse que l'on voit. Un `Text` touchable garde les touchers pour lui : lui redonner l'appui long de la bulle.
 - Ne pas écrire « Double Ratchet » dans l'app : « Chiffré de bout en bout » suffit.
 - « Ajouter par numéro » est caché au-dessus de la liste, découvert en tirant : voulu. `contentOffset` seul ne suffit pas sur iOS, la position est redonnée après la mesure (bug 44).
-- `ChatScreen` : la liste est mémoïsée (`messageList`), taper ne la redessine pas. Tout nouvel état lu par `renderMessage` va dans ses dépendances.
+- `components/Conversation.tsx` sert aux conversations à deux **et** aux groupes : ce qui est propre à l'un reste dans `ChatScreen` ou `GroupScreen`. La liste est mémoïsée (`messageList`), taper ne la redessine pas. Tout nouvel état lu par `renderMessage` va dans ses dépendances.
 
 **Git** : commits en français, sans `Co-Authored-By`.
 
@@ -93,13 +96,14 @@ cd mobile && npx expo-doctor                                   # après tout cha
 
 **Backend (`backend/src/`)** : `app.js` (Express, limites), `index.js` (démarrage), `config/env.js` (refus de démarrer si config dangereuse), `models/db.js` (schéma), `middleware/auth.js` (jeton, session fermée, compte suspendu)
 - `controllers/authController.js` : OTP, comptes de revue, refresh · `messagesController.js` : envoi, lecture, suppression, push
-- `routes/contacts.js` : `find` (crée la conversation), `match` (synchronisation), `conversations` · `account.js` : suppression, export, nom · `keys.js` : bundles et inits X3DH · `moderation.js` : signalements, blocages · `media.js` : photos et vocaux chiffrés · `push.js`
-- `services/` : `session` (jetons, fermeture), `clientKey` (adresse pour les limites, bloc IPv6), `delivery` (qui peut écrire à qui), `media`, `websocket`, `push`, `unread` (non lus), `quota` et `redis`, `validate` (formats, `UserError`), `sms` (Infobip), `cron` (purges), `suspension`, `moderationAlerts`, `logger`
+- `routes/contacts.js` : `find` (crée la conversation), `match` (synchronisation), `conversations` · `account.js` : suppression, export, nom · `keys.js` : bundles et inits X3DH · `moderation.js` : signalements, blocages · `media.js` : photos et vocaux chiffrés · `groups.js` : groupes, membres, messages · `push.js`
+- `services/` : `session` (jetons, fermeture), `clientKey` (session ou adresse pour les limites, bloc IPv6), `groups` (règles et SQL des groupes), `groupEvents` (temps réel), `keyBundles` (clés publiques remises), `messageLimits`, `notify` (qui prévenir), `delivery` (qui peut écrire à qui), `media`, `websocket`, `push`, `unread` (non lus), `quota` et `redis`, `validate` (formats, `UserError`), `sms` (Infobip), `cron` (purges), `suspension`, `moderationAlerts`, `logger`
 - `__tests__/bugsConnus.test.js` : bugs trouvés, tous corrigés. Un nouveau bug s'y écrit en `test.failing` (rouge = corrigé, passer en `test`)
 
-**Mobile (`mobile/`)** : `App.tsx` (écrans `conversations | profile | chat`, question du nom, notification touchée)
-- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `ProfileScreen` · `src/components/` : `Sheet`, `SwipeRow`, `Stars`, `OfflineBanner`, `MessageSearch`, `Photo`, `VoiceRecorder`, `VoiceBubble`, `Waveform`, `QuoteView`, `LinkedText`, `useKeyboardOpen`
+**Mobile (`mobile/`)** : `App.tsx` (écrans `conversations | profile | chat | newGroup | group`, question du nom, notification touchée)
+- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `NewGroupScreen`, `GroupScreen`, `GroupInfoScreen`, `ProfileScreen` · `src/components/` : `Conversation` (liste, saisie, feuilles), `Page`, `ContactPicker`, `ReportReasons`, `useGroups`, `Sheet`, `SwipeRow`, `Stars`, `OfflineBanner`, `MessageSearch`, `Photo`, `VoiceRecorder`, `VoiceBubble`, `Waveform`, `QuoteView`, `LinkedText`, `useKeyboardOpen`
 - Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `inbox.ts` (déchiffrement partagé, aperçus de la liste), `outbox.ts` (file d'envoi, renvois), `connection.ts` (en ligne ou non), `composer.ts` (correction automatique à l'envoi), `search.ts` (recherche locale), `socket.ts`
+- Groupes : `groups.ts` (actions, réception), `groupStore.ts` (membres, nom, descriptions ; n'importe ni `outbox` ni `groups`, sinon boucle), `groupCrypto.ts` (enveloppes)
 - Contenu : `content.ts` (texte, photo, vocal, citation, caché), `links.ts` (adresses web reconnues à l'affichage, ouverture), `photos.ts` (galerie, appareil photo, réduction), `voice.ts` et `levels.ts` (micro, lecture), `mediaFiles.ts` (chiffrement, fichiers), `media.ts` (aller-retour serveur, cache)
 - Contacts : `contact.ts` (nom affiché : surnom > carnet > profil > numéro), `contactBook.ts` (surnoms, carnet), `phonebook.ts` (synchronisation), `phone.ts` (format E.164), `region.ts` (pays du téléphone), `affinity.ts` (étoiles)
 - Socle : `api.ts`, `authContext.tsx`, `login.ts` (connexion, compte d'un autre, app réinstallée), `config.ts`, `secureFiles.ts`, `prefs.ts`, `theme.ts`, `dates.ts` (liste, séparateurs de jour), `legal.ts`, `dataExport.ts`, `conversationCache.ts` (liste : serveur, copie hors ligne, pastille, marques « non lue »), `unread.ts` (pastille, textes), `upkeep.ts` (jeton et clés renouvelés, une fois par jour)
@@ -108,7 +112,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 
 ## À faire : bugs ouverts
 
-Aucun bug grave connu. Corrigés les 24 et 25/12 : [HISTORIQUE.md](docs/HISTORIQUE.md), bugs 27 à 48.
+Aucun bug grave connu. Corrigés les 24 et 25/12 : [HISTORIQUE.md](docs/HISTORIQUE.md), bugs 27 à 50.
 
 | Priorité | Bug | Piste |
 |---|---|---|
@@ -131,15 +135,14 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | 3 | **Aperçu d'un lien** (titre, image de la page) | M | Les adresses sont déjà cliquables (`links.ts`). Voir ci-dessous |
 | 4 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
 | 5 | Verrouillage Face ID, aperçu masqué dans le sélecteur d'apps | S | Cohérent avec la promesse de confidentialité |
-| 6 | Couper le son d'une conversation ; accusés de lecture désactivables | S | |
+| 6 | Couper le son d'une conversation à deux ; accusés de lecture désactivables | S | Existe pour les groupes (`muted`) |
 | 7 | Photos, suite : enregistrer une photo reçue, vidéos et documents | M | Galerie et appareil photo existent. Vidéos : 5 Mo par fichier ne suffisent pas, passer à UpCloud Object Storage (UE) |
 | **3. Plus tard** | | | |
 | 8 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)`. Transférer aussi les fichiers `media/` |
 | 9 | Version ordinateur | L | Voir ci-dessous ; après le n° 8 |
 | 10 | Recherche dans toutes les conversations | S | La recherche actuelle porte sur une conversation (`search.ts`) |
-| 11 | Groupes | L | Chiffrement de groupe à choisir |
-| 12 | App en néerlandais et en anglais | M | |
-| 13 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
+| 11 | App en néerlandais et en anglais | M | |
+| 12 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
 
 **Avis vocal (n° 2), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. L'enregistreur existe (`VoiceRecorder`). À prévoir : politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.
 

@@ -113,6 +113,17 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | Message caché : le contact le touche pour le lire, la liste dit seulement « 🙈 Message caché ». Se cumule avec l'éphémère | `content.ts`, `ChatScreen.tsx` |
 | Glisser une conversation la marque non lue, ou lue | `conversationCache.ts` (`markUnread`), `ConversationListScreen.tsx` |
 
+## Sprint 7 — Groupes (25/12)
+
+| Fonctionnalité | Fichiers clés |
+|---|---|
+| Créer un groupe et le nommer ; ajouter, retirer des membres ; nommer d'autres administrateurs ; quitter en gardant ou non l'historique | `NewGroupScreen.tsx`, `GroupInfoScreen.tsx`, `ContactPicker.tsx`, `groups.ts`, `backend/src/services/groups.js` |
+| Chacun se donne une courte description, en petit et en couleur à côté de son nom | `groups.ts` (`setMyTag`), `theme.ts` (`people`), `Conversation.tsx` |
+| Groupe en silencieux : ni notification ni pastille, compteur gris dans la liste | `group_members.muted`, `unread.js`, `conversationCache.ts` |
+| Ne pas télécharger les photos : elles viennent quand on les touche, dans les 14 jours | `Photo.tsx` (`auto`), `media.ts` |
+| Signaler un groupe ou un membre, bloquer un membre | `ReportReasons.tsx`, `routes/moderation.js`, `deploy/reports.sh` |
+| L'écran de conversation, commun aux deux genres | `components/Conversation.tsx`, extrait de `ChatScreen.tsx` |
+
 ## Bugs corrigés — audit crypto (12/06/2026) et suites
 
 **Symptôme** : les messages s'affichent `[Clé incorrecte ou manquante]` ; le timer 🔥 reste correct car `expires_at` est une métadonnée hors chiffrement.
@@ -169,3 +180,5 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | 46 | ⚪ Mineur | ✅ Corrigé 25/12, avant livraison | `ChatScreen.tsx` | Micro resté pâle après un envoi : React réutilisait le bouton ↑ désactivé | Une `key` par bouton |
 | 47 | 🟡 Moyen | ✅ Corrigé 25/12 | `catchUp.ts`, `ChatScreen.tsx` | Contact tout neuf qui avait écrit plus d'une centaine de messages avant la première ouverture : les plus récents illisibles. Sans historique local, une seule page était lue, et le Double Ratchet refuse de sauter plus de 50 clés | Nombre de non lus demandé avant la première lecture (elle le remet à zéro), pages lues jusqu'à le couvrir. Tests : `catchUp.test.ts` |
 | 48 | 🟡 Moyen | ✅ Corrigés 25/12, avant livraison | `ConversationListScreen.tsx`, `ChatScreen.tsx` | Trouvés à la relecture : aperçu bloqué sur « Nouveau message » si la liste se rafraîchissait pendant la lecture ; calcul relancé deux fois par seconde après le départ d'une conversation éphémère ; photo cachée encore en plein écran au retour dans l'app, vocal caché qui continuait ; message en attente non relancé quand la liste recevait la réponse du contact ; 📷 et 🎤 parfois absents après un vocal | Aperçu relu après chaque passe et remplacé en bloc ; visionneuse et lecture fermées en quittant l'app ; `outbox.kick()` après réception |
+| 49 | 🟠 Élevé | ✅ Corrigé 25/12 | `app.js`, `clientKey.js` | Plafond de 1 000 demandes par quart d'heure compté par adresse : une famille en Wi-Fi, ou les abonnés d'un même opérateur mobile, le partageaient. Un message de groupe coûte 2 à 4 demandes par membre : une soixantaine de messages à cinq aurait bloqué tout le monde. Vu avec trois robots | Compté par session (`sessionKey`), par adresse seulement sans session. Tests : `clientKey.unit.test.js` |
+| 50 | 🟠 Élevé | ✅ Corrigés 25/12, avant livraison | `groups.js`, `groupCrypto.ts`, `ContactPicker.tsx`, `NewGroupScreen.tsx`, `GroupInfoScreen.tsx` | Trouvés par les tests et au simulateur : membre retiré puis réinvité pendant que les autres sont absents, leurs messages lui restaient illisibles ; contact ajouté à l'instant absent de la liste des membres possibles ; « Famille » corrigé en « Familie » par le clavier ; premier toucher perdu dans les infos du groupe, clavier ouvert | `version` du groupe jointe à chaque message et date d'arrivée gardée avec la session ; liste relue au serveur ; correction automatique coupée dans les champs de nom ; `keyboardShouldPersistTaps`. À la relecture : un membre lit pendant qu'un autre est retiré, le contenu chiffré restait 90 jours sur le serveur ; l'entretien de chaque minute l'efface (`purgeGroupMessages`) |

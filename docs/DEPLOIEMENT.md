@@ -75,7 +75,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 
 ## Sauvegardes
 
-Chaque nuit, `deploy/backup.sh` exporte la base et `.env.production` (sans `SERVER_PEPPER`, une base restaurée ne retrouve aucun compte), les chiffre avec **age** vers une clé publique, et garde 14 jours de sauvegardes dans `~/backups`. La clé privée reste sur le Mac : qui prend le serveur ne peut pas lire les sauvegardes. Rien n'est écrit en clair sur le disque. La politique de confidentialité annonce ces 14 jours (section 6). Les photos et vocaux en attente (`media`) n'y sont pas : la table est restaurée vide, et un fichier pas encore reçu est perdu pour son destinataire.
+Chaque nuit, `deploy/backup.sh` exporte la base et `.env.production` (sans `SERVER_PEPPER`, une base restaurée ne retrouve aucun compte), les chiffre avec **age** vers une clé publique, et garde 14 jours de sauvegardes dans `~/backups`. La clé privée reste sur le Mac : qui prend le serveur ne peut pas lire les sauvegardes. Rien n'est écrit en clair sur le disque. La politique de confidentialité annonce ces 14 jours (section 6). Les photos et vocaux en attente (`media`, `media_waiting`) n'y sont pas : ces tables sont restaurées vides, et un fichier pas encore reçu est perdu pour son destinataire.
 
 1. **Clé, sur le Mac** (une fois). Ranger aussi une copie du fichier de clé dans le gestionnaire de mots de passe : clé perdue = sauvegardes illisibles.
    ```bash
