@@ -10,10 +10,14 @@
 import type * as AesModule          from '../../services/aes';
 import type * as CryptoModule       from '../../services/crypto';
 import type * as ContentModule      from '../../services/content';
+import type * as CacheModule        from '../../services/conversationCache';
+import type * as GroupsModule       from '../../services/groups';
+import type * as GroupStoreModule   from '../../services/groupStore';
 import type * as InboxModule        from '../../services/inbox';
 import type * as MediaModule        from '../../services/media';
 import type * as MediaFilesModule   from '../../services/mediaFiles';
 import type * as MessageStoreModule from '../../services/messageStore';
+import type * as OutboxModule       from '../../services/outbox';
 import type * as SecureFilesModule  from '../../services/secureFiles';
 import type * as SessionModule      from '../../services/session';
 import type * as ApiModule          from '../../services/api';
@@ -25,10 +29,14 @@ export interface Device {
   aes:          typeof AesModule;
   crypto:       typeof CryptoModule;
   content:      typeof ContentModule;
+  cache:        typeof CacheModule;
+  groups:       typeof GroupsModule;
+  groupStore:   typeof GroupStoreModule;
   inbox:        typeof InboxModule;
   media:        typeof MediaModule;
   mediaFiles:   typeof MediaFilesModule;
   messageStore: typeof MessageStoreModule;
+  outbox:       typeof OutboxModule.outbox;
   secureFiles:  typeof SecureFilesModule;
   session:      typeof SessionModule;
   api:          typeof ApiModule.api;     // client HTTP (utilisé par les tests de bout en bout)
@@ -45,10 +53,14 @@ export function createDevice(name: string): Device {
       aes:          require('../../services/aes'),
       crypto:       require('../../services/crypto'),
       content:      require('../../services/content'),
+      cache:        require('../../services/conversationCache'),
+      groups:       require('../../services/groups'),
+      groupStore:   require('../../services/groupStore'),
       inbox:        require('../../services/inbox'),
       media:        require('../../services/media'),
       mediaFiles:   require('../../services/mediaFiles'),
       messageStore: require('../../services/messageStore'),
+      outbox:       require('../../services/outbox').outbox,
       secureFiles:  require('../../services/secureFiles'),
       session:      require('../../services/session'),
       api:          require('../../services/api').api,

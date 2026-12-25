@@ -97,6 +97,55 @@ function readContent(v: any): Content {
   return UNKNOWN;
 }
 
+// ── Informations d'un groupe ────────────────────────────────────────────────
+// Nom du groupe et descriptions voyagent chiffrés, comme des messages : le
+// serveur ne les connaît pas. Hors d'un groupe, ce genre reste « unknown ».
+
+export const GROUP_NAME_MAX = 40;
+export const TAG_MAX = 30;
+
+export interface GroupInfo {
+  name?: string;
+  /** Rappel d'un nom déjà donné, pour un nouveau venu : date à laquelle il l'a été. */
+  at?: string;
+  /** Description que l'expéditeur se donne ; vide, il la retire. */
+  tag?: string;
+  /** Descriptions de tous, par membre, pour un nouveau venu. */
+  tags?: Record<string, string>;
+}
+
+/** Une ligne, sans caractères invisibles qui déguiseraient ce qui l'entoure. Ni emoji coupé en deux. */
+export function cleanLabel(text: string, max: number): string {
+  const line = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/\s+/g, ' ').trim();
+  return line.length <= max ? line : [...line].slice(0, max).join('').trim();
+}
+
+export const encodeGroupInfo = (info: GroupInfo): string => MARK + JSON.stringify({ kind: 'group', ...info });
+
+/** null si ce n'en est pas. Chaque champ vient du téléphone d'un autre : il est vérifié. */
+export function decodeGroupInfo(plaintext: string): GroupInfo | null {
+  if (!plaintext.startsWith(MARK)) return null;
+  let v: any;
+  try {
+    v = JSON.parse(plaintext.slice(MARK.length));
+  } catch {
+    return null;
+  }
+  if (v?.kind !== 'group') return null;
+  const info: GroupInfo = {};
+  if (typeof v.name === 'string' && cleanLabel(v.name, GROUP_NAME_MAX)) info.name = cleanLabel(v.name, GROUP_NAME_MAX);
+  if (typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at))) info.at = new Date(v.at).toISOString();
+  if (typeof v.tag === 'string') info.tag = cleanLabel(v.tag, TAG_MAX);
+  if (v.tags && typeof v.tags === 'object') {
+    info.tags = Object.fromEntries(Object.entries(v.tags)
+      .filter((e): e is [string, string] => UUID_RE.test(e[0]) && typeof e[1] === 'string')
+      .map(([id, tag]) => [id, cleanLabel(tag, TAG_MAX)]));
+  }
+  return info;
+}
+
 /** Fichier rattaché à un message, d'après son texte rangé. */
 export function mediaOf(plaintext: string): MediaRef | null {
   const content = decodeContent(plaintext);

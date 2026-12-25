@@ -10,6 +10,9 @@
  *     rechiffré que si la session a été reconstruite entre-temps ;
  *   • si l'identité du contact a changé depuis l'écriture, rien ne part tout
  *     seul : c'est à l'utilisateur de décider.
+ *
+ * Un message de groupe suit le même chemin, par un autre transport (en bas) :
+ * chiffré pour chaque membre, et refait si le groupe a changé entre-temps.
  */
 import { AppState } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -17,6 +20,8 @@ import { api, isTransient } from './api';
 import { createCatchUp } from './catchUp';
 import { onConnectionChange } from './connection';
 import { drCanSend, drEncrypt, getKnownPeerIk, getSessionRole } from './crypto';
+import { sealForGroup, type Recipient } from './groupCrypto';
+import { allGroups, infoSent, loadGroups, refreshMembers } from './groupStore';
 import { mediaPath, removeMedia } from './mediaFiles';
 import { setPlaintext } from './messageStore';
 import { getJSON, onWipe, setJSON } from './secureFiles';
@@ -31,8 +36,10 @@ export interface OutgoingPayload {
 
 export interface Outgoing {
   id:        string;           // identifiant d'envoi (client_id du serveur)
-  convId:    string;
-  contactId: string;
+  convId:    string;           // conversation, ou groupe
+  contactId: string;           // vide dans un groupe
+  group?:    boolean;
+  silent?:   boolean;          // nom du groupe, description : rien à montrer
   senderId:  string;
   text:      string;           // contenu encodé (content.ts)
   mediaId?:  string;           // photo ou vocal, chiffré sur ce téléphone (mediaFiles.ts)
@@ -52,22 +59,28 @@ export interface OutboxEvent {
   sent?:   Outgoing & { result: SentInfo };
 }
 
-export interface OutboxDeps {
-  load():                      Promise<Outgoing[] | null>;
-  save(items: Outgoing[]):     Promise<void>;
-  newId():                     string;
+/** Le chemin d'un message, de ce téléphone au serveur. */
+export interface Transport {
   /** Session vérifiée auprès du serveur, établie au besoin. */
   openSession(item: Outgoing): Promise<void>;
   canSend(convId: string):     Promise<boolean>;
   /** Clé éphémère de la session en cours : change si elle est reconstruite. */
   sessionId(convId: string):   Promise<string | null>;
   peerIk(convId: string):      Promise<string | null>;
-  encrypt(convId: string, text: string): Promise<{ ciphertext: string; iv: string; header: unknown }>;
+  encrypt(convId: string, text: string, item: Outgoing): Promise<{ ciphertext: string; iv: string; header: unknown }>;
   /** Envoie la photo ou le vocal. Refait sans doublon après une réponse perdue. */
   upload(item: Outgoing):      Promise<void>;
+  send(item: Outgoing, payload: OutgoingPayload): Promise<SentInfo>;
+}
+
+export interface OutboxDeps extends Transport {
+  load():                      Promise<Outgoing[] | null>;
+  save(items: Outgoing[]):     Promise<void>;
+  newId():                     string;
+  /** Messages de groupe. `refresh` : relit la liste des membres. */
+  group?:                      Transport & { refresh(item: Outgoing): Promise<void> };
   /** Message abandonné : sa photo ou son vocal quitte le téléphone. */
   discard(item: Outgoing):     void;
-  send(item: Outgoing, payload: OutgoingPayload): Promise<SentInfo>;
   /** Range le texte dans l'historique : il ne pourra jamais être redéchiffré. */
   store(item: Outgoing, result: SentInfo): Promise<void>;
 }
@@ -76,13 +89,14 @@ export const IDENTITY_CHANGED =
   'L\'identité de votre contact a changé depuis que vous avez écrit ce message. Renvoyez-le si vous êtes sûr de votre contact.';
 
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
+const GROUP_CHANGES_MAX = 3;   // membres ajoutés ou retirés pendant l'envoi
 
 const statusOf = (err: unknown): number | undefined => (err as { status?: number })?.status;
 
 /** Refus du serveur, dit simplement. */
-function refusalText(err: unknown): string {
+function refusalText(err: unknown, group?: boolean): string {
   switch (statusOf(err)) {
-    case 403: return 'Ce contact ne peut pas recevoir ce message.';
+    case 403: return group ? 'Vous ne faites plus partie de ce groupe.' : 'Ce contact ne peut pas recevoir ce message.';
     case 413: return 'Ce message est trop long.';
     default:  return 'Le serveur a refusé ce message.';
   }
@@ -97,7 +111,8 @@ export function createOutbox(deps: OutboxDeps) {
   const listeners = new Map<string, Set<(e: OutboxEvent) => void>>();
 
   const find    = (id: string) => items.find(i => i.id === id);
-  const pending = (convId: string) => items.filter(i => i.convId === convId && i.senderId === self);
+  const pending = (convId: string) => items.filter(i => i.convId === convId && i.senderId === self && !i.silent);
+  const route   = (item: Outgoing): Transport => (item.group && deps.group) || deps;
 
   function emit(convId: string, sent?: OutboxEvent['sent']): void {
     const event = { pending: pending(convId), sent };
@@ -140,11 +155,39 @@ export function createOutbox(deps: OutboxDeps) {
   }
 
   /** Faux si la conversation ne peut pas encore envoyer. */
-  async function deliver(item: Outgoing, reuploading = false): Promise<boolean> {
-    const { id, convId } = item;
-    await deps.openSession(item);
+  async function deliver(item: Outgoing): Promise<boolean> {
+    if (!item.group || !deps.group) return transmit(item);
+    for (let changes = 0; ; changes++) {
+      try {
+        return await transmit(item);
+      } catch (err) {
+        const status = statusOf(err);
+        if (status !== 409 && status !== 403) throw err;
+        if (status === 403 || changes >= GROUP_CHANGES_MAX) {
+          await refuse(item.id, refusalText(err, true));
+          return true;
+        }
+      }
+      // Un membre de plus, de moins, ou qui a changé de téléphone : rechiffrer
+      try {
+        await deps.group.refresh(item);
+      } catch (err) {
+        if (statusOf(err) !== 403) throw err;
+        await refuse(item.id, refusalText(err, true));
+        return true;
+      }
+      if (!find(item.id)) return true;
+      await update(item.id, { payload: undefined });
+      item = find(item.id)!;
+    }
+  }
 
-    const peerIk = await deps.peerIk(convId);
+  async function transmit(item: Outgoing, reuploading = false): Promise<boolean> {
+    const { id, convId } = item;
+    const via = route(item);
+    await via.openSession(item);
+
+    const peerIk = await via.peerIk(convId);
     if (item.peerIk && peerIk && peerIk !== item.peerIk) {
       await refuse(id, IDENTITY_CHANGED);
       return true;
@@ -152,9 +195,9 @@ export function createOutbox(deps: OutboxDeps) {
 
     // Le fichier d'abord : le message ne doit jamais arriver sans sa photo
     if (item.mediaId && !item.uploaded) {
-      if (!(await deps.canSend(convId))) return false;
+      if (!(await via.canSend(convId))) return false;
       try {
-        await deps.upload(item);
+        await via.upload(item);
       } catch (err) {
         if (!find(id)) return true;
         if (isTransient(err) || statusOf(err) === 401 || statusOf(err) === undefined) throw err;
@@ -165,13 +208,13 @@ export function createOutbox(deps: OutboxDeps) {
       await update(id, { uploaded: true });
     }
 
-    const session = await deps.sessionId(convId);
+    const session = await via.sessionId(convId);
     let payload = item.payload;
     if (!payload || payload.session !== session) {
       // Répondant sans chaîne d'envoi : le premier message du contact l'ouvrira
-      if (!session || !(await deps.canSend(convId))) return false;
-      const { ciphertext, iv, header } = await deps.encrypt(convId, item.text);
-      if ((await deps.sessionId(convId)) !== session) throw new Error('session remplacée pendant le chiffrement');
+      if (!session || !(await via.canSend(convId))) return false;
+      const { ciphertext, iv, header } = await via.encrypt(convId, item.text, item);
+      if ((await via.sessionId(convId)) !== session) throw new Error('session remplacée pendant le chiffrement');
       payload = { ciphertext, iv, ratchetHeader: JSON.stringify(header), session };
       if (!find(id)) return true;
       await update(id, { payload });
@@ -179,16 +222,17 @@ export function createOutbox(deps: OutboxDeps) {
 
     let result: SentInfo;
     try {
-      result = await deps.send(item, payload);
+      result = await via.send(item, payload);
     } catch (err) {
       if (statusOf(err) === 410 && item.mediaId && !reuploading) {
         // Resté trop longtemps en attente, le fichier a été purgé du serveur
         await update(id, { uploaded: false });
         const again = find(id);
-        return again ? deliver(again, true) : true;
+        return again ? transmit(again, true) : true;
       }
       if (!find(id)) return true;   // vu entre-temps sur le serveur, ou effacé
       if (isTransient(err) || statusOf(err) === 401 || statusOf(err) === undefined) throw err;
+      if (item.group && (statusOf(err) === 409 || statusOf(err) === 403)) throw err;   // deliver
       await refuse(id, refusalText(err));
       return true;
     }
@@ -199,6 +243,11 @@ export function createOutbox(deps: OutboxDeps) {
   async function refuse(id: string, reason: string): Promise<void> {
     const item = find(id);
     if (!item) return;
+    if (item.silent) {          // rien à l'écran pour le dire, ni pour insister
+      items = items.filter(i => i.id !== id);
+      await deps.save(items);
+      return;
+    }
     await update(id, { refused: reason, payload: undefined });
     emit(item.convId);
   }
@@ -212,7 +261,7 @@ export function createOutbox(deps: OutboxDeps) {
     await deps.store(item, result);
     if (!find(id)) return;
     items = items.filter(i => i.id !== id);
-    emit(item.convId, { ...item, result });
+    emit(item.convId, item.silent ? undefined : { ...item, result });
     await deps.save(items);
   }
 
@@ -236,6 +285,7 @@ export function createOutbox(deps: OutboxDeps) {
     /** Ajoute un message, déjà affichable quand la promesse se résout. */
     add(message: {
       convId: string; contactId: string; text: string; expiresIn: number | null; mediaId?: string;
+      group?: boolean; silent?: boolean;
     }): Promise<void> {
       const senderId = self;
       // L'un après l'autre : deux messages rapprochés gardent leur ordre
@@ -323,6 +373,14 @@ const FILE = 'outbox';
 /** Une session vérifiée récemment n'est pas revérifiée à chaque message. */
 const SESSION_MAX_AGE_MS = 10 * 60 * 1000;
 
+const membersToReach = (i: { convId: string; senderId: string }): Recipient[] =>
+  (allGroups()[i.convId]?.members ?? [])
+    .flatMap(({ id, ik, joinedAt }) => (id !== i.senderId && ik ? [{ id, ik, joinedAt }] : []));
+
+/** Change dès qu'un membre arrive, part ou change de téléphone. */
+const membersMark = (groupId: string): string =>
+  [allGroups()[groupId]?.version, ...(allGroups()[groupId]?.members ?? []).map(m => `${m.id}:${m.ik}`).sort()].join(' ');
+
 export const outbox = createOutbox({
   load:        () => getJSON<Outgoing[]>(FILE),
   save:        items => setJSON(FILE, items),
@@ -335,7 +393,27 @@ export const outbox = createOutbox({
   upload:      i => api.media.upload(i.mediaId!, i.convId, mediaPath(i.convId, i.mediaId!)),
   discard:     i => { if (i.mediaId) removeMedia(i.convId, i.mediaId); },
   send:        (i, p) => api.messages.send(i.convId, p.ciphertext, p.iv, p.ratchetHeader, i.expiresIn, i.id, i.mediaId),
-  store:       (i, r) => setPlaintext(i.convId, r.id, i.text, r.expiresAt, { senderId: i.senderId, sentAt: r.sentAt }),
+  store:       (i, r) => (i.silent
+    ? infoSent(i, r)
+    : setPlaintext(i.convId, r.id, i.text, r.expiresAt, { senderId: i.senderId, sentAt: r.sentAt })),
+  group: {
+    openSession: loadGroups,
+    canSend:     async () => true,
+    sessionId:   async groupId => membersMark(groupId),
+    peerIk:      async () => null,          // un changement est dit dans la conversation, sans bloquer
+    encrypt:     async (groupId, text, i) => {
+      const version = allGroups()[groupId]?.version;      // lue avec les membres, à qui elle correspond
+      const { ciphertext, iv, envelopes } = await sealForGroup(
+        groupId, i.id, text, membersToReach(i), async ids => (await api.groups.bundles(groupId, ids)).bundles);
+      return { ciphertext, iv, header: { version, envelopes } };
+    },
+    upload:      i => api.media.upload(i.mediaId!, i.convId, mediaPath(i.convId, i.mediaId!), true),
+    send:        (i, p) => api.groups.send(i.convId, {
+      ...JSON.parse(p.ratchetHeader), id: i.id, ciphertext: p.ciphertext, iv: p.iv,
+      expiresIn: i.expiresIn, mediaId: i.mediaId, silent: i.silent,
+    }),
+    refresh:     i => refreshMembers(i.convId, i.senderId),
+  },
 });
 
 onWipe(() => outbox.reset());

@@ -188,8 +188,8 @@ it('session remplacée pendant le chiffrement : rien ne part sous l\'ancienne', 
   let first = true;
   const box = createOutbox({
     ...deps,
-    encrypt: async (c, t) => {
-      const out = await deps.encrypt(c, t);
+    encrypt: async (...args) => {
+      const out = await deps.encrypt(...args);
       if (first) { first = false; w.session = 'ek-2'; }
       return out;
     },

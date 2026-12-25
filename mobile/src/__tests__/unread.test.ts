@@ -14,7 +14,10 @@ const serve = (...list: any[]) => {
 };
 const flush = () => new Promise(resolve => setTimeout(resolve, 20));
 
-beforeEach(() => { __badges.length = 0; });
+beforeEach(() => {
+  __badges.length = 0;
+  api.groups.list = async () => ({ groups: [] });
+});
 
 it('la pastille est le total de toutes les conversations', async () => {
   serve(conv('a', 2), conv('b', 0), conv('c', 3));

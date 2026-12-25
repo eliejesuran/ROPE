@@ -8,7 +8,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
 import { getHistory } from '../services/messageStore';
-import { onNewMessage, offNewMessage, onReconnect, offReconnect } from '../services/socket';
+import {
+  offGroupEvent, offNewMessage, offReconnect, onGroupEvent, onNewMessage, onReconnect,
+} from '../services/socket';
 import { createCatchUp, type CatchUp } from '../services/catchUp';
 import { affinityScore, starsFor } from '../services/affinity';
 import { contactLabel } from '../services/contact';
@@ -19,6 +21,8 @@ import { shortDate } from '../services/dates';
 import { toE164 } from '../services/phone';
 import { getCachedConversations, markUnread, refreshConversations } from '../services/conversationCache';
 import { previewOf, receiveUnread, type Preview } from '../services/inbox';
+import { allGroups, groupLabel, memberLabel, NOTE } from '../services/groupStore';
+import { previewOfGroup, receiveUnreadGroup, type GroupRow } from '../services/groups';
 import { outbox } from '../services/outbox';
 import { unreadLabel, unreadSpoken } from '../services/unread';
 import { PRIVACY_URL, TERMS_URL } from '../services/legal';
@@ -27,6 +31,7 @@ import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
 import { Stars } from '../components/Stars';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { SwipeRow } from '../components/SwipeRow';
+import { useGroups } from '../components/useGroups';
 
 interface Conversation {
   conversation_id: string;
@@ -39,13 +44,17 @@ interface Conversation {
   contact_deleted?: boolean;
   unread_count?: number;       // absent si le serveur n'est pas à jour
   marked_unread?: boolean;     // à la main, en la glissant (conversationCache.ts)
+  group?: undefined;
 }
+
+/** Une ligne de la liste : une personne, ou un groupe. */
+type Line = Conversation | (GroupRow & { marked_unread?: boolean });
 
 // Compte supprimé : la conversation ne vaut que par ce qui reste sur ce
 // téléphone. Sans historique local (jamais lu ici, ou supprimé), on la masque.
-async function withoutEmptyDeleted(list: Conversation[]): Promise<Conversation[]> {
+async function withoutEmptyDeleted(list: Line[]): Promise<Line[]> {
   const kept = await Promise.all(list.map(async c =>
-    !c.contact_deleted || (await getHistory(c.conversation_id)).length > 0));
+    c.group || !c.contact_deleted || (await getHistory(c.conversation_id)).length > 0));
   return list.filter((_, i) => kept[i]);
 }
 
@@ -58,16 +67,18 @@ const SORTS: Array<{ value: Prefs['sort']; label: string }> = [
 const ADD_BAR = TOUCH + 25;
 
 interface Props {
-  onOpenConversation: (conv: Conversation, book: ContactBook | null) => void;
+  onOpenConversation: (conv: Line, book: ContactBook | null) => void;
+  onNewGroup: (book: ContactBook | null) => void;
   onOpenProfile: () => void;
 }
 
-export default function ConversationListScreen({ onOpenConversation, onOpenProfile }: Props) {
+export default function ConversationListScreen({ onOpenConversation, onNewGroup, onOpenProfile }: Props) {
   const { user } = useAuth();
   const styles = useStyles();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversations, setConversations] = useState<Line[]>([]);
+  const groups = useGroups();
   const [refreshing, setRefreshing] = useState(false);
   const [searchPhone, setSearchPhone] = useState('');
   const [searching, setSearching] = useState(false);
@@ -97,7 +108,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
 
   const loadConversations = useCallback(async () => {
     try {
-      setConversations(await withoutEmptyDeleted(await refreshConversations<Conversation>(user!.id)));
+      setConversations(await withoutEmptyDeleted(await refreshConversations<Line>(user!.id)));
       setOffline(false);
     } catch (err: any) {
       console.warn('Failed to load conversations', err.message);
@@ -110,13 +121,14 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
     const catchUp = createCatchUp(loadConversations, isTransient);
     catchUpRef.current = catchUp;
     // La dernière liste connue d'abord : l'app s'ouvre aussi sans réseau
-    getCachedConversations<Conversation>(user!.id)
+    getCachedConversations<Line>(user!.id)
       .then(withoutEmptyDeleted)
       .then(cached => setConversations(prev => (prev.length ? prev : cached)));
     catchUp.request();
     // Refresh the list on a new message, and whenever the socket or the app
     // comes back: what arrived meanwhile was never delivered live
     onNewMessage(() => { catchUp.request(); });
+    onGroupEvent(() => { catchUp.request(); });
     onReconnect(() => { catchUp.request(); });
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') catchUp.request();
@@ -124,6 +136,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
     return () => {
       catchUp.stop();
       offNewMessage();
+      offGroupEvent();
       offReconnect();
       appStateSub.remove();
     };
@@ -146,12 +159,18 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
   // Puis les messages arrivés entre-temps, qui restent non lus.
   useEffect(() => {
     let current = true;
-    const read = async (c: Conversation) => {
+    const read = async (c: Line) => {
       const history = await getHistory(c.conversation_id).catch(() => []);
       const waiting = await outbox.pending(c.conversation_id).catch(() => []);
+      const last = waiting[waiting.length - 1];
+      if (!c.group) return { score: affinityScore(history, user!.id), preview: previewOf(c, history, user!.id, last) };
+      const nameOf = (id: string) => {
+        const group = allGroups()[c.conversation_id];
+        return group ? memberLabel(group, id, book) : '';
+      };
       return {
-        score: affinityScore(history, user!.id),
-        preview: previewOf(c, history, user!.id, waiting[waiting.length - 1]),
+        score: affinityScore(history.filter(m => m.sender_id !== NOTE), user!.id),
+        preview: previewOfGroup(c, history, user!.id, nameOf, last),
       };
     };
     (async () => {
@@ -167,9 +186,10 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
       setScores(newScores);
       setPreviews(newPreviews);
 
-      for (const c of conversations.filter(x => x.unread_count)) {
+      for (const c of conversations.filter(x => x.unread_count || (x.group && x.waiting_count))) {
+        if (c.group) await receiveUnreadGroup(c, user!.id).catch(() => false);
         // Répondre demandait parfois d'avoir d'abord lu le contact (Double Ratchet)
-        if (await receiveUnread(c, user!.id).catch(() => false)) outbox.kick();
+        else if (await receiveUnread(c, user!.id).catch(() => false)) outbox.kick();
         if (!current) return;
         // Relu même sans nouveauté : une passe précédente a pu finir entre-temps
         const { score, preview } = await read(c);
@@ -179,7 +199,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
       }
     })();
     return () => { current = false; };
-  }, [conversations, user]);
+  }, [conversations, user, book]);
 
   // Un message éphémère quitte aussi la liste, à l'heure dite
   useEffect(() => {
@@ -190,7 +210,9 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
     return () => clearTimeout(timer);
   }, [previews]);
 
-  const stars = useMemo(() => starsFor(scores), [scores]);
+  // Les étoiles disent de qui l'on est proche : pas d'un groupe
+  const stars = useMemo(() => starsFor(Object.fromEntries(
+    conversations.filter(c => !c.group).map(c => [c.conversation_id, scores[c.conversation_id] ?? 0]))), [scores, conversations]);
   const sorted = useMemo(() => {
     if (sort === 'recent') return conversations;   // déjà trié par le serveur
     return [...conversations].sort((a, b) =>
@@ -199,7 +221,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
 
   // Contacts du carnet qui ont ROPE, sans conversation pour l'instant
   const toDiscover = useMemo(() => {
-    const known = new Set(conversations.map(c => c.contact_id));
+    const known = new Set(conversations.map(c => (c.group ? '' : c.contact_id)));
     return (book?.matches ?? [])
       .filter(m => !known.has(m.id))
       .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
@@ -259,15 +281,17 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
     }
   };
 
-  const toggleMark = ({ conversation_id: id, marked_unread }: Conversation) => {
+  const toggleMark = ({ conversation_id: id, marked_unread }: Line) => {
     setConversations(prev => prev.map(c =>
       (c.conversation_id === id ? { ...c, marked_unread: !marked_unread } : c)));
     markUnread(id, !marked_unread)
       .catch((err: any) => console.warn('[Liste] Marque non enregistrée :', err.message));
   };
 
-  const renderItem = ({ item }: { item: Conversation }) => {
-    const label = contactLabel(item, book);
+  const renderItem = ({ item }: { item: Line }) => {
+    const group = item.group && groups[item.conversation_id];
+    const label = !item.group ? contactLabel(item, book) : group ? groupLabel(group, user!.id, book) : 'Groupe';
+    const deleted = !item.group && item.contact_deleted;
     const count = item.unread_count ?? 0;
     const unread = count > 0 || item.marked_unread;
     return (
@@ -286,16 +310,17 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         >
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>
-              {item.contact_deleted ? '–' : label.replace(/^[+·]+/, '').charAt(0).toUpperCase()}
+              {item.group ? '👥' : deleted ? '–' : label.replace(/^[+·]+/, '').charAt(0).toUpperCase()}
             </Text>
           </View>
           <View style={styles.itemContent}>
             <View style={styles.nameLine}>
               <Text style={[styles.itemName, unread && styles.itemNameUnread]} numberOfLines={1}>{label}</Text>
+              {item.group && item.muted && <Text style={styles.muted} accessibilityLabel="En silencieux">🔕</Text>}
               <Stars count={stars[item.conversation_id] ?? 0} />
             </View>
             <Text style={[styles.itemPreview, unread && styles.itemPreviewUnread]} numberOfLines={1}>
-              {item.contact_deleted ? 'Historique conservé sur ce téléphone'
+              {deleted ? 'Historique conservé sur ce téléphone'
                 : previews[item.conversation_id]?.text ?? ' '}
             </Text>
           </View>
@@ -339,7 +364,7 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         key={hiding ? 'liste' : 'vide'}
         ref={listRef}
         data={sorted}
-        extraData={[stars, previews, book, theme]}
+        extraData={[stars, previews, book, theme, groups]}
         keyExtractor={(item) => item.conversation_id}
         renderItem={renderItem}
         keyboardShouldPersistTaps="handled"
@@ -376,9 +401,9 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
                   : <Text style={styles.searchBtnText}>+</Text>}
               </TouchableOpacity>
             </View>
-            {conversations.length > 1 && (
+            {conversations.length > 0 && (
               <View style={styles.sortBar}>
-                {SORTS.map(o => (
+                {conversations.length > 1 && SORTS.map(o => (
                   <TouchableOpacity
                     key={o.value}
                     style={[styles.sortBtn, sort === o.value && styles.sortBtnOn]}
@@ -389,6 +414,14 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
                     <Text style={[styles.sortText, sort === o.value && styles.sortTextOn]}>{o.label}</Text>
                   </TouchableOpacity>
                 ))}
+                <TouchableOpacity
+                  style={[styles.sortBtn, styles.newGroup]}
+                  onPress={() => onNewGroup(book)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Nouveau groupe"
+                >
+                  <Text style={styles.sortTextOn}>＋ Groupe</Text>
+                </TouchableOpacity>
               </View>
             )}
           </View>
@@ -489,8 +522,9 @@ const useStyles = makeStyles(t => ({
     alignItems: 'center', justifyContent: 'center',
   },
   sortBtnOn: { backgroundColor: t.avatar },
+  newGroup: { marginLeft: 'auto', borderWidth: 1, borderColor: t.border },
   sortText: { color: t.textSoft, fontSize: 15 },
-  sortTextOn: { color: t.accent, fontWeight: '700' },
+  sortTextOn: { color: t.accent, fontSize: 15, fontWeight: '700' },
   item: {
     minHeight: 72, flexDirection: 'row', alignItems: 'center',
     paddingHorizontal: 16, paddingVertical: 12,
@@ -505,6 +539,7 @@ const useStyles = makeStyles(t => ({
   itemContent: { flex: 1 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
   itemName: { flexShrink: 1, color: t.text, fontSize: 17, fontWeight: '600' },
+  muted: { fontSize: 13 },
   itemNameUnread: { fontWeight: '800' },
   itemPreview: { color: t.textFaint, fontSize: 14 },
   itemPreviewUnread: { color: t.textSoft },

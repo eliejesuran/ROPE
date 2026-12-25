@@ -2,12 +2,12 @@
  * Feuille d'actions en bas de l'écran. Remplace Alert.alert pour les menus :
  * sous Android, Alert n'affiche que trois boutons, les suivants disparaissent.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Platform, Pressable, Text, TouchableOpacity, View,
+  KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { makeStyles, TOUCH } from '../services/theme';
+import { makeStyles, useTheme, INPUT_RESET, TOUCH, TOUCH_PRIMARY } from '../services/theme';
 
 interface SheetProps {
   visible: boolean;
@@ -65,6 +65,35 @@ export function SheetAction({ label, onPress, destructive, selected }: {
   );
 }
 
+/** Un nom à écrire, et son bouton « Enregistrer ». */
+export function SheetField({ label, initial, placeholder, maxLength, onSave }: {
+  label: string; initial: string; placeholder?: string; maxLength: number; onSave: (text: string) => void;
+}) {
+  const styles = useStyles();
+  const theme = useTheme();
+  const [text, setText] = useState(initial);
+  return (
+    <>
+      <TextInput
+        style={styles.input}
+        value={text}
+        onChangeText={setText}
+        placeholder={placeholder}
+        placeholderTextColor={theme.textFaint}
+        maxLength={maxLength}
+        autoCorrect={false}
+        autoFocus
+        returnKeyType="done"
+        onSubmitEditing={() => onSave(text)}
+        accessibilityLabel={label}
+      />
+      <TouchableOpacity style={styles.save} onPress={() => onSave(text)} accessibilityRole="button">
+        <Text style={styles.saveText}>Enregistrer</Text>
+      </TouchableOpacity>
+    </>
+  );
+}
+
 const useStyles = makeStyles(t => ({
   fill: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: t.backdrop },
@@ -82,6 +111,15 @@ const useStyles = makeStyles(t => ({
   actionText: { flex: 1, color: t.text, fontSize: 16 },
   check: { color: t.accent, fontSize: 18, fontWeight: '700' },
   destructive: { color: t.danger },
+  input: {
+    minHeight: TOUCH_PRIMARY, backgroundColor: t.bg, color: t.text, fontSize: 17, ...INPUT_RESET,
+    borderWidth: 1, borderColor: t.border, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10,
+  },
+  save: {
+    minHeight: TOUCH_PRIMARY, borderRadius: 12, backgroundColor: t.accentFill,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  saveText: { color: t.onAccent, fontSize: 16, fontWeight: '700' },
   cancel: { minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
   cancelText: { color: t.accent, fontSize: 16, fontWeight: '700' },
 }));

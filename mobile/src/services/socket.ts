@@ -50,6 +50,7 @@ export async function connectSocket(): Promise<Socket> {
   // Un écran a pu s'abonner avant que le socket n'existe (premier affichage
   // après la connexion, démarrage hors ligne)
   if (newMessageCb) s.on('message:new', newMessageCb);
+  if (groupEventCb) listenToGroups(s, groupEventCb);
   if (reconnectCb)  s.on('connect', reconnectCb);
 
   s.on('connect', () => setOffline(false));
@@ -130,6 +131,28 @@ export function onNewMessage(callback: (msg: any) => void) {
 export function offNewMessage() {
   newMessageCb = null;
   socket?.off('message:new');
+}
+
+// Groupes : un message attend, ou les membres ont changé (`changed`). L'événement
+// ne porte que l'identifiant du groupe ; à l'écran d'aller chercher la suite.
+type GroupListener = (groupId: string, changed: boolean) => void;
+let groupEventCb: GroupListener | null = null;
+
+function listenToGroups(s: Socket, callback: GroupListener) {
+  s.on('group:message', ({ groupId }: { groupId: string }) => callback(groupId, false));
+  s.on('group:changed', ({ groupId }: { groupId: string }) => callback(groupId, true));
+}
+
+export function onGroupEvent(callback: GroupListener) {
+  offGroupEvent();
+  groupEventCb = callback;
+  if (socket) listenToGroups(socket, callback);
+}
+
+export function offGroupEvent() {
+  groupEventCb = null;
+  socket?.off('group:message');
+  socket?.off('group:changed');
 }
 
 // 'connect' fires again after every reconnection (e.g. app back from

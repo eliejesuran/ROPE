@@ -27,6 +27,8 @@ export interface Theme {
   ok: string;
   ephemeral: string;
   star: string;
+  /** Noms des membres d'un groupe, une couleur par personne (groupStore.ts). */
+  people: string[];
   infoBg: string;
   warnBg: string;
   errorBg: string;
@@ -40,6 +42,7 @@ export const darkTheme: Theme = {
   accent: '#6aaeff', accentFill: '#2468c4', onAccent: '#ffffff', avatar: '#1a2a4a',
   bubbleMine: '#1a3a6a', bubbleTheirs: '#1e1e32',
   danger: '#ff8585', ok: '#62b962', ephemeral: '#eb9a7c', star: '#ffc83d',
+  people: ['#6aaeff', '#ffb05c', '#5fd0a8', '#ff92c2', '#c3a6ff', '#e6cf5a', '#5fd3e8', '#ff9a8a'],
   infoBg: '#0f1a2e', warnBg: '#221b06', errorBg: '#2a1206',
   backdrop: 'rgba(0,0,0,0.6)',
 };
@@ -51,6 +54,7 @@ export const lightTheme: Theme = {
   accent: '#0b5cc4', accentFill: '#0b5cc4', onAccent: '#ffffff', avatar: '#dce8fa',
   bubbleMine: '#d5e6ff', bubbleTheirs: '#eceef3',
   danger: '#b3261e', ok: '#1f6b2c', ephemeral: '#9a3d14', star: '#eba900',
+  people: ['#0b5cc4', '#8f4a00', '#0b6b4a', '#a81a63', '#6a35c9', '#6b5600', '#006478', '#ad2a1a'],
   infoBg: '#e8f0fc', warnBg: '#fff4d6', errorBg: '#fde9e2',
   backdrop: 'rgba(0,0,0,0.4)',
 };

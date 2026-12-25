@@ -203,13 +203,47 @@ export async function generateOneTimePreKeys(
 
 // ── X3DH key agreement ────────────────────────────────────────────────────────
 
+export interface KeyBundle {
+  ikPub:        string;
+  ikSigningPub: string;
+  spkPub:       string;
+  spkSig:       string;
+  spkId:        number;
+  opk:          { id: number; pub: string } | null;
+}
+
+// Une session à deux et une session de groupe ne partagent jamais leurs secrets
+const PAIR_X3DH  = 'ROPE_X3DH_v1';
+const GROUP_X3DH = 'ROPE_GROUP_X3DH_v1';
+
 /**
- * X3DH initiator (Alice).
- * Fetches Bob's key bundle, verifies the SPK signature, performs the four
- * DH operations, derives the session key via HKDF, then immediately
- * initializes the Double Ratchet state as initiator.
- * Returns the ephemeral key and OPK ID that Bob needs to reproduce the SK.
+ * Côté initiateur : vérifie la signature de la clé signée du contact, fait les
+ * quatre échanges Diffie-Hellman et en tire le secret partagé. Ne range rien.
  */
+async function agreeAsInitiator(
+  bundle: KeyBundle, info: string,
+): Promise<{ sk: Uint8Array; ekPub: string; spkPub: Uint8Array }> {
+  const spkPub = b64ToU8(bundle.spkPub);
+  // Guards against server-side MITM
+  if (!ed25519.verify(b64ToU8(bundle.spkSig), spkPub, b64ToU8(bundle.ikSigningPub))) {
+    throw new Error('Invalid SPK signature — possible MITM attack');
+  }
+  const ikPriv = b64ToU8((await SecureStore.getItemAsync('ik_priv'))!);
+  const ekPriv = await randomX25519PrivKey();
+  const parts: Uint8Array[] = [
+    new Uint8Array(32).fill(0xff),
+    x25519.getSharedSecret(ikPriv, spkPub),                 // DH(IK_A, SPK_B)
+    x25519.getSharedSecret(ekPriv, b64ToU8(bundle.ikPub)),  // DH(EK_A, IK_B)
+    x25519.getSharedSecret(ekPriv, spkPub),                 // DH(EK_A, SPK_B)
+  ];
+  if (bundle.opk) parts.push(x25519.getSharedSecret(ekPriv, b64ToU8(bundle.opk.pub)));
+  return {
+    sk:    hkdf(sha256, concatU8(...parts), undefined, info, KEY_SIZE),
+    ekPub: uint8ArrayToBase64(x25519.getPublicKey(ekPriv)),
+    spkPub,
+  };
+}
+
 export interface PreparedX3DHInitiator {
   ekPub: string;
   opkId: number | null;
@@ -228,43 +262,12 @@ export interface PreparedX3DHInitiator {
  */
 export async function prepareX3DHInitiator(
   conversationId: string,
-  theirBundle: {
-    ikPub:        string;
-    ikSigningPub: string;
-    spkPub:       string;
-    spkSig:       string;
-    spkId:        number;
-    opk:          { id: number; pub: string } | null;
-  }
+  theirBundle: KeyBundle,
 ): Promise<PreparedX3DHInitiator> {
-  // Verify SPK signature — guards against server-side MITM
-  const spkPubBytes    = b64ToU8(theirBundle.spkPub);
-  const sigBytes       = b64ToU8(theirBundle.spkSig);
-  const ikSignPubBytes = b64ToU8(theirBundle.ikSigningPub);
-  if (!ed25519.verify(sigBytes, spkPubBytes, ikSignPubBytes)) {
-    throw new Error('Invalid SPK signature — possible MITM attack');
-  }
-
-  const ikPriv  = b64ToU8((await SecureStore.getItemAsync('ik_priv'))!);
-  const ekPriv  = await randomX25519PrivKey();
-  const ekPub   = x25519.getPublicKey(ekPriv);
-  const ikBPub  = b64ToU8(theirBundle.ikPub);
-  const spkBPub = b64ToU8(theirBundle.spkPub);
-
-  const dh1 = x25519.getSharedSecret(ikPriv, spkBPub);  // DH(IK_A, SPK_B)
-  const dh2 = x25519.getSharedSecret(ekPriv, ikBPub);   // DH(EK_A, IK_B)
-  const dh3 = x25519.getSharedSecret(ekPriv, spkBPub);  // DH(EK_A, SPK_B)
-
-  const parts: Uint8Array[] = [new Uint8Array(32).fill(0xff), dh1, dh2, dh3];
-  if (theirBundle.opk) {
-    parts.push(x25519.getSharedSecret(ekPriv, b64ToU8(theirBundle.opk.pub)));
-  }
-
-  const sk = hkdf(sha256, concatU8(...parts), undefined, 'ROPE_X3DH_v1', KEY_SIZE);
-  const ekPubB64 = uint8ArrayToBase64(ekPub);
+  const { sk, ekPub, spkPub } = await agreeAsInitiator(theirBundle, PAIR_X3DH);
 
   return {
-    ekPub: ekPubB64,
+    ekPub,
     opkId: theirBundle.opk?.id ?? null,
     spkId: theirBundle.spkId,
     commit: async () => {
@@ -273,8 +276,8 @@ export async function prepareX3DHInitiator(
       // device, and the session must be re-established (reset protocol)
       await setKnownPeerIk(conversationId, theirBundle.ikPub);
       // Initialize Double Ratchet as initiator — can send immediately
-      await initDRAsInitiator(conversationId, sk, spkBPub);
-      await setSessionRole(conversationId, { role: 'initiator', ekPub: ekPubB64 });
+      await initDRAsInitiator(conversationId, sk, spkPub);
+      await setSessionRole(conversationId, { role: 'initiator', ekPub });
     },
   };
 }
@@ -286,23 +289,22 @@ export async function prepareX3DHInitiator(
  */
 export async function x3dhInitiator(
   conversationId: string,
-  theirBundle: Parameters<typeof prepareX3DHInitiator>[1],
+  theirBundle: KeyBundle,
 ): Promise<{ ekPub: string; opkId: number | null; spkId: number }> {
   const prepared = await prepareX3DHInitiator(conversationId, theirBundle);
   await prepared.commit();
   return { ekPub: prepared.ekPub, opkId: prepared.opkId, spkId: prepared.spkId };
 }
 
+interface InitData { ikPub: string; ekPub: string; opkId: number | null; spkId?: number | null }
+
 /**
- * X3DH responder (Bob).
- * Uses Alice's ephemeral key and the same DH operations (in reverse role)
- * to derive the identical session key, then initializes Double Ratchet as
- * responder. Bob must receive Alice's first message before he can send.
+ * Côté répondeur : retrouve le secret partagé avec les clés que l'initiateur a
+ * utilisées. N'efface pas la clé à usage unique (voir forgetOneTimePreKey).
  */
-export async function x3dhResponder(
-  conversationId: string,
-  initData: { ikPub: string; ekPub: string; opkId: number | null; spkId?: number | null }
-): Promise<void> {
+async function agreeAsResponder(
+  initData: InitData, info: string,
+): Promise<{ sk: Uint8Array; spkPriv: string; spkPub: string }> {
   const ikPriv = b64ToU8((await SecureStore.getItemAsync('ik_priv'))!);
 
   // Resolve the SPK the initiator actually used — a rotation may have
@@ -338,7 +340,6 @@ export async function x3dhResponder(
   const dh3 = x25519.getSharedSecret(spkPriv, ekAPub);  // DH(SPK_B, EK_A)
 
   const parts: Uint8Array[] = [new Uint8Array(32).fill(0xff), dh1, dh2, dh3];
-  let consumedOpkId: number | null = null;
   if (initData.opkId !== null) {
     const opkPrivStr = await SecureStore.getItemAsync(`opk_priv_${initData.opkId}`);
     // A missing OPK private key would silently derive a DIFFERENT SK than the
@@ -347,24 +348,37 @@ export async function x3dhResponder(
       throw new Error(`X3DH: OPK ${initData.opkId} private key missing — cannot derive session`);
     }
     parts.push(x25519.getSharedSecret(b64ToU8(opkPrivStr), ekAPub)); // DH(OPK_B, EK_A)
-    consumedOpkId = initData.opkId;
   }
 
-  const sk = hkdf(sha256, concatU8(...parts), undefined, 'ROPE_X3DH_v1', KEY_SIZE);
+  return {
+    sk: hkdf(sha256, concatU8(...parts), undefined, info, KEY_SIZE),
+    spkPriv: spkPrivStr,
+    spkPub: spkPubStr,
+  };
+}
+
+/** À appeler une fois la session rangée : un échec avant ne doit pas faire perdre la clé. */
+async function forgetOneTimePreKey(id: number | null): Promise<void> {
+  if (id !== null) await SecureStore.deleteItemAsync(`opk_priv_${id}`);
+}
+
+/**
+ * X3DH responder (Bob).
+ * Uses Alice's ephemeral key and the same DH operations (in reverse role)
+ * to derive the identical session key, then initializes Double Ratchet as
+ * responder. Bob must receive Alice's first message before he can send.
+ */
+export async function x3dhResponder(conversationId: string, initData: InitData): Promise<void> {
+  const { sk, spkPriv, spkPub } = await agreeAsResponder(initData, PAIR_X3DH);
   await storeSessionMark(conversationId, sk);
   // Pin the peer's identity key (reset-protocol anchor)
   await setKnownPeerIk(conversationId, initData.ikPub);
 
   // Initialize Double Ratchet as responder — CKs=null until first message
   // received. DHs MUST be the same SPK pair used in the X3DH above.
-  await initDRAsResponder(conversationId, sk, spkPrivStr, spkPubStr);
+  await initDRAsResponder(conversationId, sk, spkPriv, spkPub);
   await setSessionRole(conversationId, { role: 'responder', ekPub: initData.ekPub });
-
-  // OPK consommée seulement une fois la session persistée : un échec plus haut
-  // ne doit pas faire perdre la clé privée sans laisser de session derrière.
-  if (consumedOpkId !== null) {
-    await SecureStore.deleteItemAsync(`opk_priv_${consumedOpkId}`);
-  }
+  await forgetOneTimePreKey(initData.opkId);
 }
 
 // ── Double Ratchet ────────────────────────────────────────────────────────────
@@ -521,6 +535,12 @@ async function performDHRatchet(s: DRState, theirNewPub: string): Promise<void> 
   s.CKs = uint8ArrayToBase64(ck2);
 }
 
+async function firstSendingChain(sk: Uint8Array, theirSpkPub: Uint8Array) {
+  const dhsPriv = await randomX25519PrivKey();
+  const dhsPub  = x25519.getPublicKey(dhsPriv);
+  return { dhsPriv, dhsPub, ...kdfRK(sk, x25519.getSharedSecret(dhsPriv, theirSpkPub)) };
+}
+
 // Initialize DR as X3DH initiator: generates a ratchet key pair, derives CKs
 // immediately using Bob's SPK, so Alice can send without waiting.
 async function initDRAsInitiator(
@@ -528,11 +548,7 @@ async function initDRAsInitiator(
   sk: Uint8Array,
   theirSpkPub: Uint8Array
 ): Promise<void> {
-  const dhsPriv = await randomX25519PrivKey();
-  const dhsPub  = x25519.getPublicKey(dhsPriv);
-  const dh      = x25519.getSharedSecret(dhsPriv, theirSpkPub);
-  const { newRK, newCK } = kdfRK(sk, dh);
-
+  const { dhsPriv, dhsPub, newRK, newCK } = await firstSendingChain(sk, theirSpkPub);
   await saveDRState(convId, {
     RK:         uint8ArrayToBase64(newRK),
     CKs:        uint8ArrayToBase64(newCK),
@@ -648,6 +664,67 @@ async function drDecryptUnlocked(
   await saveDRState(convId, s);
   return plaintext;
 }
+
+// ── Sessions de groupe (groupCrypto.ts) ──────────────────────────────────────
+//
+// Dans un groupe, chacun écrit à chacun par une session à sens unique : celui qui
+// envoie est toujours l'initiateur, et rien ne revient par le même chemin. Pas
+// d'accord à négocier sur le serveur, ni de premier message à attendre. Sans
+// réponse, il n'y a pas de nouvel échange Diffie-Hellman en cours de route :
+// c'est la session entière qui est renouvelée régulièrement.
+
+/** De quoi retrouver le secret. Joint à chaque message : aucun n'est « le premier ». */
+export interface GroupInit { ik: string; ek: string; opk: number | null; spk: number }
+
+/** Côté envoi : une clé de chaîne, qui avance à chaque message. */
+export interface SendingChain { init: GroupInit; dh: string; ck: string; n: number }
+
+export async function openSendingChain(bundle: KeyBundle): Promise<SendingChain> {
+  const { sk, ekPub, spkPub } = await agreeAsInitiator(bundle, GROUP_X3DH);
+  const { dhsPub, newCK } = await firstSendingChain(sk, spkPub);
+  const ik = (await SecureStore.getItemAsync('ik_pub'))!;
+  return {
+    init: { ik, ek: ekPub, opk: bundle.opk?.id ?? null, spk: bundle.spkId },
+    dh: uint8ArrayToBase64(dhsPub), ck: uint8ArrayToBase64(newCK), n: 0,
+  };
+}
+
+/** Chiffre et rend la chaîne suivante, à ranger AVANT d'envoyer : une clé ne sert qu'une fois. */
+export async function sealWithChain(
+  chain: SendingChain, plaintext: string,
+): Promise<{ chain: SendingChain; header: DRHeader; ciphertext: string; iv: string }> {
+  const { newCK, mk } = kdfCK(b64ToU8(chain.ck));
+  return {
+    chain: { ...chain, ck: uint8ArrayToBase64(newCK), n: chain.n + 1 },
+    header: { dh: chain.dh, n: chain.n, pn: 0 },
+    ...await encryptWithMK(mk, plaintext),
+  };
+}
+
+/**
+ * Déchiffre un message d'une session de groupe, établie au besoin. Une session
+ * dont le premier message est illisible n'est pas gardée, et la clé à usage
+ * unique non plus consommée : un message truqué ne doit pas en priver un vrai.
+ */
+export async function openFromChain(
+  sessionId: string, init: GroupInit, header: DRHeader, ciphertext: string, iv: string,
+): Promise<string> {
+  if (await hasDRState(sessionId)) return drDecrypt(sessionId, ciphertext, iv, header);
+  const { sk, spkPriv, spkPub } = await agreeAsResponder(
+    { ikPub: init.ik, ekPub: init.ek, opkId: init.opk, spkId: init.spk }, GROUP_X3DH);
+  await initDRAsResponder(sessionId, sk, spkPriv, spkPub);
+  let plaintext: string;
+  try {
+    plaintext = await drDecrypt(sessionId, ciphertext, iv, header);
+  } catch (err) {
+    await forgetChain(sessionId);
+    throw err;
+  }
+  await forgetOneTimePreKey(init.opk);
+  return plaintext;
+}
+
+export const forgetChain = (sessionId: string): Promise<void> => deleteJSON(`dr_${sessionId}`);
 
 // ── Conversation key storage (X3DH shared secret — kept for legacy decryption) ──
 

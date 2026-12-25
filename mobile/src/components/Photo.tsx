@@ -7,14 +7,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { onConnectionChange } from '../services/connection';
 import type { MediaRef } from '../services/content';
 import { cachedPhoto, loadPhoto, MediaGone, NotAPhoto } from '../services/media';
+import { hasMedia } from '../services/mediaFiles';
 import { makeStyles, useTheme, TOUCH } from '../services/theme';
 
 const MAX_WIDTH = 240;
 const MAX_HEIGHT = 300;
 
-type Loaded = { uri?: string; error?: 'gone' | 'later' | 'refused' };
+/** `ask` : pas sur ce téléphone, et le groupe est réglé pour ne rien télécharger tout seul. */
+type Loaded = { uri?: string; error?: 'gone' | 'later' | 'refused' | 'ask' };
 
-function usePhoto(convId: string, media: MediaRef): Loaded & { retry: () => void } {
+function usePhoto(convId: string, media: MediaRef, auto = true): Loaded & { retry: () => void } {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<Loaded>({ uri: cachedPhoto(media.id) });
 
@@ -22,13 +24,16 @@ function usePhoto(convId: string, media: MediaRef): Loaded & { retry: () => void
     if (state.uri) return;
     let mounted = true;
     setState({});
-    loadPhoto(convId, media)
-      .then(uri => { if (mounted) setState({ uri }); })
+    (async () => {
+      const allowed = auto || attempt > 0 || await hasMedia(convId, media.id);
+      const next: Loaded = allowed ? { uri: await loadPhoto(convId, media) } : { error: 'ask' };
+      if (mounted) setState(next);
+    })()
       .catch(err => { if (mounted) setState({
         error: err instanceof MediaGone ? 'gone' : err instanceof NotAPhoto ? 'refused' : 'later',
       }); });
     return () => { mounted = false; };
-  }, [convId, media.id, attempt]);
+  }, [convId, media.id, attempt, auto]);
 
   // Le réseau revient : la photo manquante arrive sans qu'on la demande
   const waiting = state.error === 'later';
@@ -55,28 +60,34 @@ interface BubbleProps {
   width: number;
   height: number;
   caption: string;
+  auto?: boolean;            // faux : seulement si on la touche
   onOpen: () => void;
   onLongPress?: () => void;
 }
 
-export function PhotoBubble({ convId, media, width, height, caption, onOpen, onLongPress }: BubbleProps) {
+const sizeLabel = (bytes: number): string =>
+  (bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} ko` : `${(bytes / 1_000_000).toFixed(1).replace('.', ',')} Mo`);
+
+export function PhotoBubble({ convId, media, width, height, caption, auto, onOpen, onLongPress }: BubbleProps) {
   const styles = useStyles();
   const theme = useTheme();
-  const { uri, error, retry } = usePhoto(convId, media);
+  const { uri, error, retry } = usePhoto(convId, media, auto);
   return (
     <TouchableOpacity
       style={[styles.frame, frame(width, height)]}
       activeOpacity={0.8}
-      onPress={uri ? onOpen : error === 'later' ? retry : undefined}
+      onPress={uri ? onOpen : error === 'later' || error === 'ask' ? retry : undefined}
       onLongPress={onLongPress}
       accessibilityRole="imagebutton"
       accessibilityLabel={caption ? `Photo : ${caption}` : 'Photo'}
+      accessibilityHint={error === 'ask' ? 'Toucher pour télécharger' : undefined}
     >
       {uri
         ? <Image source={{ uri }} style={styles.image} resizeMode="cover" resizeMethod="resize" />
         : error
           ? <Text style={styles.note}>
-              {error === 'gone' ? 'Cette photo n\'est plus disponible.'
+              {error === 'ask' ? `📷 Toucher pour télécharger (${sizeLabel(media.size)})`
+                : error === 'gone' ? 'Cette photo n\'est plus disponible.'
                 : error === 'refused' ? 'Cette photo ne peut pas être affichée.' : 'Photo non chargée. Toucher pour réessayer.'}
             </Text>
           : <ActivityIndicator color={theme.accent} />}

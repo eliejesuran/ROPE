@@ -3,10 +3,11 @@
  *
  * Le serveur ne garde un fichier que le temps de la livraison (30 jours au
  * plus) : dès qu'il est rangé ici, on lui dit de l'effacer. Tous ceux d'une
- * conversation ouverte sont donc récupérés, affichés ou non.
+ * conversation ouverte sont donc récupérés, affichés ou non. Dans un groupe, on
+ * peut préférer ne prendre une photo qu'en la touchant.
  */
 import { api, isTransient } from './api';
-import { mediaOf, type MediaRef } from './content';
+import { decodeContent, mediaOf, type MediaRef } from './content';
 import {
   forgetFile, hasMedia, makeMediaDir, mediaPath, openFile,
 } from './mediaFiles';
@@ -69,11 +70,14 @@ async function doFetch(convId: string, ref: MediaRef): Promise<void> {
   api.media.remove(ref.id).catch(() => {});   // sinon, le serveur l'efface à 30 jours
 }
 
-/** Récupère tout ce qui manque dans une conversation, l'un après l'autre. */
-export async function fetchAllMedia(convId: string, history: Array<{ plaintext: string }>): Promise<void> {
+/** Récupère tout ce qui manque dans une conversation, l'un après l'autre. `photos` : avec les photos. */
+export async function fetchAllMedia(
+  convId: string, history: Array<{ plaintext: string }>, photos = true,
+): Promise<void> {
   for (const { plaintext } of history) {
     const ref = mediaOf(plaintext);
     if (!ref || gone.has(ref.id)) continue;
+    if (!photos && decodeContent(plaintext).kind === 'photo') continue;
     try {
       await fetchMedia(convId, ref);
     } catch (err) {

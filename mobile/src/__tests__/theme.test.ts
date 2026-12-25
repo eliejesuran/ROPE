@@ -1,3 +1,4 @@
+import { PEOPLE_COLORS } from '../services/groupStore';
 import { darkTheme, lightTheme, TOUCH, TOUCH_PRIMARY, type Theme } from '../services/theme';
 
 /** Contraste WCAG entre deux couleurs « #rrggbb ». */
@@ -31,6 +32,15 @@ const PAIRS: Array<[keyof Theme, keyof Theme]> = [
 describe.each([['nuit', darkTheme], ['jour', lightTheme]])('mode %s', (_name, theme) => {
   it.each(PAIRS)('%s sur %s : contraste d\'au moins 4,5:1', (fg, bg) => {
     expect(contrast(theme[fg] as string, theme[bg] as string)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // Nom et description d'un membre : dans sa bulle, et dans les infos du groupe
+  it.each(theme.people.map((c, i) => [i, c]))('couleur de membre n° %s (%s) : lisible partout', (_i, color) => {
+    for (const bg of [theme.bubbleTheirs, theme.bg]) expect(contrast(color as string, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('une couleur de membre pour chaque rang, toutes différentes', () => {
+    expect(new Set(theme.people).size).toBe(PEOPLE_COLORS);
   });
 });
 

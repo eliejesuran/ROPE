@@ -12,14 +12,20 @@ import { sweepClearFiles } from './src/services/mediaFiles';
 import AuthScreen from './src/screens/AuthScreen';
 import ConversationListScreen from './src/screens/ConversationListScreen';
 import ChatScreen from './src/screens/ChatScreen';
+import GroupScreen from './src/screens/GroupScreen';
+import NewGroupScreen from './src/screens/NewGroupScreen';
 import ProfileScreen, { NameStep } from './src/screens/ProfileScreen';
 
 type Screen =
   | { name: 'conversations' }
   | { name: 'profile' }
+  | { name: 'newGroup'; book: ContactBook | null }
+  | { name: 'group'; id: string; book: ContactBook | null }
   | { name: 'chat'; conversation: any; book: ContactBook | null };
 
 const HOME: Screen = { name: 'conversations' };
+const screenOf = (conversation: any, book: ContactBook | null): Screen => (conversation.group
+  ? { name: 'group', id: conversation.conversation_id, book } : { name: 'chat', conversation, book });
 
 function AppNavigator() {
   const { user, isLoading } = useAuth();
@@ -46,7 +52,7 @@ function AppNavigator() {
     if (typeof id !== 'string') return;
     Promise.all([findConversation<any>(userId, id), getContactBook()])
       .then(([conversation, book]) => {
-        if (conversation) setScreen({ name: 'chat', conversation, book });
+        if (conversation) setScreen(screenOf(conversation, book));
       })
       .catch((err: any) => console.warn('[Push] Conversation non ouverte :', err.message));
   }, [tapped, userId]);
@@ -66,6 +72,18 @@ function AppNavigator() {
     return <NameStep onDone={() => { setAskName(false); setPrefs({ nameAsked: true }); }} />;
   }
   if (screen.name === 'profile') return <ProfileScreen onBack={goHome} />;
+  if (screen.name === 'newGroup') {
+    return (
+      <NewGroupScreen
+        book={screen.book}
+        onCreated={id => setScreen({ name: 'group', id, book: screen.book })}
+        onBack={goHome}
+      />
+    );
+  }
+  if (screen.name === 'group') {
+    return <GroupScreen key={screen.id} groupId={screen.id} initialBook={screen.book} onBack={goHome} />;
+  }
   if (screen.name === 'chat') {
     // `key` : passer d'une conversation à une autre (notification) repart de zéro
     return (
@@ -79,7 +97,8 @@ function AppNavigator() {
   }
   return (
     <ConversationListScreen
-      onOpenConversation={(conversation, book) => setScreen({ name: 'chat', conversation, book })}
+      onOpenConversation={(conversation, book) => setScreen(screenOf(conversation, book))}
+      onNewGroup={book => setScreen({ name: 'newGroup', book })}
       onOpenProfile={() => setScreen({ name: 'profile' })}
     />
   );

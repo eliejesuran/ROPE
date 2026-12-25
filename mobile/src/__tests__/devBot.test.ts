@@ -13,8 +13,14 @@
  *           ROPE_BOT_DIR    (journal + trousseau, défaut $TMPDIR/rope-bot)
  *           ROPE_BOT_PHOTO  (JPEG envoyé quand on lui écrit « photo »)
  *           ROPE_BOT_VOICE  (M4A envoyé quand on lui écrit « vocal »)
+ *           ROPE_BOT_NAME   (nom du compte : dans un groupe, il répond quand on le nomme)
  * Il répond en citant le message, et renvoie les photos et vocaux reçus. Un
  * message caché, ou « caché », reçoit une réponse cachée ; « lien », une adresse web.
+ *
+ * Groupes : plusieurs bots à la fois, chacun son numéro, son nom et son dossier.
+ * « Marie, bonjour » fait répondre Marie, « tous » les fait répondre tous. Et :
+ * « Marie description Cousine », « Marie nomme Les cousins », « Marie retire Paul »,
+ * « Marie ajoute Paul », « Marie quitte », « Marie photo ».
  */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -25,6 +31,7 @@ import type { Content } from '../services/content';
 const ENABLED = process.env.ROPE_BOT === '1';
 const PHONE   = process.env.ROPE_BOT_PHONE ?? '+32499000099';
 const MINUTES = Number(process.env.ROPE_BOT_MINUTES ?? 45);
+const NAME    = process.env.ROPE_BOT_NAME ?? '';
 const DIR     = process.env.ROPE_BOT_DIR ?? path.join(os.tmpdir(), 'rope-bot');
 const POLL_MS = 5000;   // 2 requêtes par cycle : bien sous la limite de 1000 / 15 min
 
@@ -72,6 +79,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
       ikPub, ikSigningPub: spk.ikSigningPub, spkPub: spk.spkPub,
       spkSig: spk.spkSig, spkId: spk.spkId, oneTimePreKeys: opks,
     });
+    if (NAME) await bot.api.account.updateDisplayName(NAME);
+    bot.outbox.start(user.id);
     persist();
     log(`PRÊT — numéro du compte de test : ${PHONE}`);
 
@@ -162,6 +171,46 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
       }
     }
 
+    // ── Groupes : par les mêmes services que l'app ──────────────────────────
+    async function handleGroup(id: string): Promise<void> {
+      if (bot.groupStore.allGroups()[id].left) return;
+      await bot.groups.receiveGroup(id, user.id, true);
+      for (const m of await bot.messageStore.getHistory(id)) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+        const content = bot.content.decodeContent(m.plaintext);
+        if (m.sender_id === user.id) continue;
+        log(`groupe → « ${bot.content.summary(content)} »`);
+        if (m.sender_id === 'note' || !new RegExp(`\\b(${NAME || 'bot'}|tous)\\b`, 'i').test(content.text)) continue;
+        await obey(id, m, content);
+        log('groupe ← fait');
+      }
+    }
+
+    async function obey(id: string, m: { id: string; sender_id: string }, content: Content): Promise<void> {
+      const { groups, groupStore } = bot;
+      const [, order, rest = ''] = /(description|nomme|retire|ajoute|quitte|photo)\s*(.*)$/i.exec(content.text) ?? [];
+      const known = async (name: string) => (await bot.api.contacts.conversations()).conversations
+        .find((c: any) => c.display_name === name)?.contact_id;
+      const member = groupStore.allGroups()[id].members.find(x => x.name === rest)?.id;
+      const say = (c: Content, mediaId?: string) => bot.outbox.add({
+        convId: id, contactId: '', group: true, text: bot.content.encodeContent(c as any), expiresIn: null, mediaId,
+      });
+      const { ROPE_BOT_PHOTO: photo } = process.env;
+      switch (order?.toLowerCase()) {
+        case 'description': return groups.setMyTag(id, user.id, rest);
+        case 'nomme':       return groups.renameGroup(id, rest);
+        case 'retire':      return groups.removeMember(id, user.id, member!);
+        case 'ajoute':      return groups.addMembers(id, user.id, [await known(rest)]);
+        case 'quitte':      return groups.leaveGroup(id, user.id);
+        case 'photo': {
+          const media = await seal(id, fs.readFileSync(photo!));
+          return say({ kind: 'photo', text: 'Une photo pour vous', media, width: 1200, height: 900 }, media.id);
+        }
+        default: return say({ kind: 'text', text: 'Bien reçu.', quote: bot.content.quoteOf(m, content) });
+      }
+    }
+
     // ── Boucle principale ────────────────────────────────────────────────────
     const end = Date.now() + MINUTES * 60_000;
     while (Date.now() < end) {
@@ -170,12 +219,16 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
         for (const c of conversations) {
           if (!c.contact_deleted) await handle(c);
         }
+        for (const g of await bot.groups.syncGroups(user.id)) {
+          await handleGroup(g.conversation_id).catch((err: any) => log(`groupe : ${err.message}`));
+        }
       } catch (err: any) {
         log(`erreur : ${err.message}`);
       }
       persist();
       await sleep(POLL_MS);
     }
+    bot.outbox.stop();
     log('ARRÊT — durée écoulée');
   }, (MINUTES + 2) * 60_000);
 });

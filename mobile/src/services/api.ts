@@ -2,6 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import { API_URL as BASE_URL } from './config';
 import { setOffline } from './connection';
+import type { KeyBundle } from './crypto';
 
 async function getToken(): Promise<string | null> {
   return SecureStore.getItemAsync('auth_token');
@@ -115,6 +116,38 @@ async function transfer(
   throw new ApiError(error, res.status >= 500 || res.status === 429, res.status);
 }
 
+export interface ServerGroup {
+  id: string;
+  version: number;              // augmente à chaque changement de membre
+  created_at: string;
+  joined_at: string;
+  is_admin: boolean;
+  muted: boolean;
+  last_message_at: string;
+  unread_count: number;
+  waiting_count: number;        // non lus, et changements de nom ou de description
+  members: Array<{
+    id: string; display_name: string | null; phone_last4: string;
+    is_admin: boolean; joined_at: string; ik_pub: string | null;
+  }>;
+}
+
+export interface GroupMessage {
+  id: string;
+  sender_id: string;
+  ciphertext: string;
+  iv: string;
+  envelope: string;             // clé du message, chiffrée pour ce téléphone
+  silent: boolean;
+  sent_at: string;
+  expires_at: string | null;
+}
+
+export type ReportReason = 'harassment' | 'spam' | 'illegal' | 'other';
+
+const post = (body?: unknown) => ({ method: 'POST', body: JSON.stringify(body ?? {}) });
+const put  = (body: unknown) => ({ method: 'PUT', body: JSON.stringify(body) });
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 export const api = {
@@ -179,10 +212,40 @@ export const api = {
       }),
   },
 
+  /** Groupes (groups.ts). Le serveur connaît les membres, pas le nom du groupe. */
+  groups: {
+    list: () => request<{ groups: ServerGroup[] }>('/api/groups'),
+    get:  (id: string) => request<{ group: ServerGroup }>(`/api/groups/${id}`),
+    /** `id` tiré par l'app : refait après une réponse perdue, il ne crée pas deux groupes. */
+    create: (id: string, memberIds: string[]) =>
+      request<{ group: ServerGroup }>('/api/groups', post({ id, memberIds })),
+    add: (id: string, memberIds: string[]) =>
+      request<{ group: ServerGroup }>(`/api/groups/${id}/members`, post({ memberIds })),
+    /** Soi-même : quitter le groupe. */
+    remove: (id: string, userId: string) =>
+      request<{ success: boolean }>(`/api/groups/${id}/members/${userId}`, { method: 'DELETE' }),
+    setAdmin: (id: string, userId: string, admin: boolean) =>
+      request<{ group: ServerGroup }>(`/api/groups/${id}/members/${userId}/admin`, put({ admin })),
+    setMuted: (id: string, muted: boolean) =>
+      request<{ success: boolean }>(`/api/groups/${id}/muted`, put({ muted })),
+    bundles: (id: string, userIds: string[]) =>
+      request<{ bundles: Array<KeyBundle & { userId: string }> }>(`/api/groups/${id}/bundles`, post({ userIds })),
+    send: (id: string, message: {
+      id: string; version: number; ciphertext: string; iv: string; envelopes: unknown;
+      expiresIn: number | null; mediaId?: string; silent?: boolean;
+    }) => request<{ id: string; sentAt: string; expiresAt: string | null }>(`/api/groups/${id}/messages`, post(message)),
+    /** Ce qui attend ce téléphone, du plus ancien au plus récent. Ne le marque pas lu. */
+    pending: (id: string, after?: string) =>
+      request<{ messages: GroupMessage[] }>(`/api/groups/${id}/messages${after ? `?after=${after}` : ''}`),
+    /** Rangés ici : le serveur efface ce qui nous était destiné. */
+    markRead: (id: string, ids: string[]) =>
+      request<{ success: boolean }>(`/api/groups/${id}/messages/read`, post({ ids })),
+  },
+
   /** Photos et messages vocaux, déjà chiffrés (mediaFiles.ts). */
   media: {
-    upload: (id: string, conversationId: string, fileUri: string) =>
-      transfer(`${id}?conversationId=${conversationId}`, (url, options) => {
+    upload: (id: string, conversationId: string, fileUri: string, inGroup = false) =>
+      transfer(`${id}?${inGroup ? 'groupId' : 'conversationId'}=${conversationId}`, (url, options) => {
         const task = FileSystem.createUploadTask(url, fileUri, {
           ...options,
           headers: { ...options.headers, 'Content-Type': 'application/octet-stream' },
@@ -277,11 +340,12 @@ export const api = {
 
   moderation: {
     // Seul le motif est transmis, jamais le contenu des messages
-    report: (conversationId: string, reason: 'harassment' | 'spam' | 'illegal' | 'other') =>
-      request<{ success: boolean }>('/api/moderation/reports', {
-        method: 'POST',
-        body: JSON.stringify({ conversationId, reason }),
-      }),
+    report: (conversationId: string, reason: ReportReason) =>
+      request<{ success: boolean }>('/api/moderation/reports', post({ conversationId, reason })),
+
+    /** Un membre, ou tout le groupe si `userId` est absent. */
+    reportInGroup: (groupId: string, reason: ReportReason, userId?: string) =>
+      request<{ success: boolean }>('/api/moderation/reports', post({ groupId, userId, reason })),
 
     blockedIds: async () =>
       (await request<{ blockedIds: string[] }>('/api/moderation/blocks')).blockedIds,
