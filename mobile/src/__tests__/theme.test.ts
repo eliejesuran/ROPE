@@ -24,7 +24,7 @@ const PAIRS: Array<[keyof Theme, keyof Theme]> = [
   ['danger', 'bg'], ['danger', 'raised'], ['danger', 'bubbleMine'], ['danger', 'bubbleTheirs'],
   ['ephemeral', 'surface'], ['ephemeral', 'bubbleMine'], ['ephemeral', 'bubbleTheirs'], ['ephemeral', 'warnBg'],
   ['ok', 'bg'],
-  // Auteur d'une citation dans une bulle
+  // Auteur d'une citation et adresse web dans une bulle
   ['accent', 'bubbleMine'], ['accent', 'bubbleTheirs'],
 ];
 

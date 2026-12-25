@@ -14,7 +14,7 @@
  *           ROPE_BOT_PHOTO  (JPEG envoyé quand on lui écrit « photo »)
  *           ROPE_BOT_VOICE  (M4A envoyé quand on lui écrit « vocal »)
  * Il répond en citant le message, et renvoie les photos et vocaux reçus. Un
- * message caché, ou « caché », reçoit une réponse cachée.
+ * message caché, ou « caché », reçoit une réponse cachée ; « lien », une adresse web.
  */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -94,6 +94,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     /** Réponse à un message : il est cité, et une photo ou un vocal revient. */
     async function answer(convId: string, message: { id: string; sender_id: string }, content: Content): Promise<void> {
       const quote = bot.content.quoteOf(message, content);
+      const link = /lien/i.test(content.text) && 'La page est ici : https://ropeapp.eu/en/ (en anglais).';
       const { ROPE_BOT_PHOTO: photo, ROPE_BOT_VOICE: voice } = process.env;
       if (content.kind === 'photo' || content.kind === 'voice') {
         const bytes = await bot.media.readMedia(convId, content.media);
@@ -101,16 +102,16 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
         fs.writeFileSync(path.join(DIR, `recu.${content.kind === 'photo' ? 'jpg' : 'm4a'}`), bytes);
         await send(convId, { ...content, media: await seal(convId, bytes), quote });
       } else if (content.hidden || /cach/i.test(content.text)) {
-        await send(convId, { kind: 'text', text: 'Le code du portail est 4821.', quote, hidden: true });
+        await send(convId, { kind: 'text', text: link || 'Le code du portail est 4821.', quote, hidden: true });
       } else if (photo && /photo/i.test(content.text)) {
         const media = await seal(convId, fs.readFileSync(photo));
-        await send(convId, { kind: 'photo', text: 'Une photo pour toi', media, width: 1200, height: 900, quote });
+        await send(convId, { kind: 'photo', text: link || 'Une photo pour toi', media, width: 1200, height: 900, quote });
       } else if (voice && /vocal/i.test(content.text)) {
         const media = await seal(convId, fs.readFileSync(voice));
         const levels = Array.from({ length: 32 }, (_, i) => Math.round(4 + 4 * Math.sin(i)));
         await send(convId, { kind: 'voice', text: '', media, seconds: 4, levels, quote });
       } else {
-        await send(convId, { kind: 'text', text: 'Bien reçu.', quote });
+        await send(convId, { kind: 'text', text: link || 'Bien reçu.', quote });
       }
     }
 

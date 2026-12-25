@@ -11,7 +11,8 @@ import { wipeMessageStore } from '../services/messageStore';
 import { shareExport } from '../services/dataExport';
 import { getContactBook, stopSync, type ContactBook } from '../services/contactBook';
 import { enableSync, ContactsDenied } from '../services/phonebook';
-import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { openLink } from '../services/links';
 import { shortDate } from '../services/dates';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 
@@ -255,10 +256,10 @@ export default function ProfileScreen({ onBack }: { onBack: () => void }) {
         <TouchableOpacity style={styles.row} onPress={handleExport} accessibilityRole="button">
           <Text style={styles.link}>Exporter mes données (RGPD)</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.row} onPress={() => openLegalPage(PRIVACY_URL)} accessibilityRole="link">
+        <TouchableOpacity style={styles.row} onPress={() => openLink(PRIVACY_URL)} accessibilityRole="link">
           <Text style={styles.link}>Confidentialité</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.row} onPress={() => openLegalPage(TERMS_URL)} accessibilityRole="link">
+        <TouchableOpacity style={styles.row} onPress={() => openLink(TERMS_URL)} accessibilityRole="link">
           <Text style={styles.link}>Conditions d'utilisation</Text>
         </TouchableOpacity>
 

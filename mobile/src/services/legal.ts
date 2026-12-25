@@ -10,18 +10,7 @@
  * ⚠ Ces adresses doivent être celles du site en ligne : un lien mort pendant la
  * revue d'Apple vaut un rejet. Les ouvrir sur un téléphone avant chaque build.
  */
-import { Alert, Linking } from 'react-native';
-
 export const SITE_URL = 'https://ropeapp.eu';
 export const PRIVACY_URL = `${SITE_URL}/confidentialite.html`;
 export const TERMS_URL = `${SITE_URL}/cgu.html`;
 export const SUPPORT_EMAIL = 'support@ropeapp.eu';
-
-/** Ouvre une page légale dans le navigateur ; en cas d'échec, donne l'adresse. */
-export async function openLegalPage(url: string): Promise<void> {
-  try {
-    await Linking.openURL(url);
-  } catch {
-    Alert.alert('Page indisponible', `Ouvrez cette adresse dans votre navigateur :\n${url}`);
-  }
-}

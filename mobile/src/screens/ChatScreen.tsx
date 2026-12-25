@@ -26,6 +26,7 @@ import { createEchoGuard } from '../services/composer';
 import {
   decodeContent, encodeContent, quoteOf, summary, type Content, type MediaRef, type Quote,
 } from '../services/content';
+import { hasLink } from '../services/links';
 import { fetchAllMedia } from '../services/media';
 import { forgetFile, sealFile } from '../services/mediaFiles';
 import {
@@ -36,6 +37,7 @@ import { dayLabel, startsNewDay } from '../services/dates';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 import { Sheet, SheetAction } from '../components/Sheet';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { LinkedText } from '../components/LinkedText';
 import { MessageSearch } from '../components/MessageSearch';
 import { PhotoBubble, PhotoViewer } from '../components/Photo';
 import { QuoteView } from '../components/QuoteView';
@@ -53,6 +55,7 @@ const TTL_OPTIONS: Array<{ label: string; name: string; value: number | null }> 
 ];
 
 const NONE: ReadonlySet<string> = new Set();
+const DOUBLE_TAP_MS = 500;
 const REPLY_HINT = '↩\uFE0E';     // la flèche en texte, pas l'emoji
 
 // Le serveur accepte 64 ko par message chiffré : 10 000 caractères y tiennent toujours
@@ -128,7 +131,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   const [revealed, setRevealed] = useState(NONE);  // messages cachés que j'ai touchés
   const revealedRef = useRef(revealed);
   revealedRef.current = revealed;
-  const [typing, setTyping] = useState(false);     // le champ est touché : toute la place au texte
+  const typing = input !== '';     // toute la place au texte ; 📷 et 🎤 reviennent quand il est effacé
   const [keyStatus, setKeyStatus] = useState<KeyStatus>('establishing');
   const [drReady, setDrReady] = useState(false);   // true when CKs exists (can send)
   const [loading, setLoading] = useState(true);
@@ -164,6 +167,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // Contenu du champ, à jour tout de suite : l'état React, lui, ne l'est qu'au
   // rendu suivant, et un double appui enverrait deux fois le même texte
   const draft = useRef('');
+  const sentAt = useRef(0);
   const photosRef = useRef<ReadyPhoto[]>([]);
   const choosePhotos = (next: ReadyPhoto[]) => { photosRef.current = next; setPhotos(next); };
 
@@ -561,6 +565,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     const typed = draft.current.trim();
     const chosen = photosRef.current;
     if ((!typed && chosen.length === 0) || preparing || !canTypeAndSend) return;
+    sentAt.current = Date.now();
     draft.current = '';
     setInput('');
     choosePhotos([]);
@@ -666,9 +671,10 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   };
 
   const startRecording = async () => {
+    // Le micro prend la place du bouton d'envoi : un double toucher n'enregistre pas
+    if (Date.now() - sentAt.current < DOUBLE_TAP_MS) return;
     if (await askMicrophone().catch(() => false)) {
       Keyboard.dismiss();
-      setTyping(false);       // le champ disparaît : il ne dira pas lui-même qu'il est quitté
       setRecording(true);
       return;
     }
@@ -676,6 +682,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   };
 
   const sendVoice = async ({ uri, seconds, levels }: { uri: string; seconds: number; levels: number[] }) => {
+    sentAt.current = Date.now();
     setRecording(false);
     const quote = takeQuote();
     const media = await seal(uri);
@@ -851,7 +858,11 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           <Text style={[styles.bubbleText, item.error && styles.bubbleError]}>{item.plaintext ?? '…'}</Text>
         )}
         {!!content?.text && (
-          <Text style={[styles.bubbleText, content.kind === 'photo' && styles.caption]}>{content.text}</Text>
+          <LinkedText
+            text={content.text}
+            style={[styles.bubbleText, content.kind === 'photo' && styles.caption]}
+            onLongPress={onLongPress}
+          />
         )}
         </>}
         <View style={styles.bubbleMeta}>
@@ -885,7 +896,9 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
               : content?.hidden && !isMine ? () => toggleRevealed(item)
               : Keyboard.dismiss}
             onLongPress={onLongPress}
-            accessible={concealed || !content || content.kind === 'text' || content.kind === 'unknown'}
+            // Une bulle lue d'un bloc cacherait ses liens à VoiceOver
+            accessible={concealed || !content || content.kind === 'unknown'
+              || (content.kind === 'text' && !hasLink(content.text))}
             accessibilityRole={concealed ? 'button' : undefined}
             accessibilityHint={onLongPress ? 'Appui long pour répondre ou copier' : undefined}
           >
@@ -1109,8 +1122,6 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           editable={canTypeAndSend}
           onSubmitEditing={handleSend}
           blurOnSubmit={false}
-          onFocus={() => setTyping(true)}
-          onBlur={() => setTyping(false)}
         />
         {/* `key` : sinon React garde le même bouton, et le micro hérite de la pâleur de l'autre */}
         {nothingToSend && !typing ? (

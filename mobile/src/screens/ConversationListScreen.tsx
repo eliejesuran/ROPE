@@ -21,7 +21,8 @@ import { getCachedConversations, markUnread, refreshConversations } from '../ser
 import { previewOf, receiveUnread, type Preview } from '../services/inbox';
 import { outbox } from '../services/outbox';
 import { unreadLabel, unreadSpoken } from '../services/unread';
-import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { openLink } from '../services/links';
 import { makeStyles, useTheme, TOUCH, INPUT_RESET } from '../services/theme';
 import { Stars } from '../components/Stars';
 import { OfflineBanner } from '../components/OfflineBanner';
@@ -438,14 +439,14 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         <View style={styles.footerLinks}>
           <TouchableOpacity
             style={styles.footerBtn}
-            onPress={() => openLegalPage(PRIVACY_URL)}
+            onPress={() => openLink(PRIVACY_URL)}
             accessibilityRole="link"
           >
             <Text style={styles.footerLink}>Confidentialité</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.footerBtn}
-            onPress={() => openLegalPage(TERMS_URL)}
+            onPress={() => openLink(TERMS_URL)}
             accessibilityRole="link"
           >
             <Text style={styles.footerLink}>Conditions d'utilisation</Text>

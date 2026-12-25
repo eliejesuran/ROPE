@@ -9,7 +9,8 @@ import { isTransient } from '../services/api';
 import { useAuth } from '../services/authContext';
 import { toE164In } from '../services/phone';
 import { deviceRegion } from '../services/region';
-import { openLegalPage, PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { PRIVACY_URL, TERMS_URL } from '../services/legal';
+import { openLink } from '../services/links';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 
 type Step = 'phone' | 'otp';
@@ -111,11 +112,11 @@ export default function AuthScreen({ onSuccess }: { onSuccess: () => void }) {
               </View>
               <Text style={styles.termsText}>
                 J'accepte les{' '}
-                <Text style={styles.link} onPress={() => openLegalPage(TERMS_URL)}>
+                <Text style={styles.link} onPress={() => openLink(TERMS_URL)}>
                   conditions d'utilisation
                 </Text>
                 {' '}et la{' '}
-                <Text style={styles.link} onPress={() => openLegalPage(PRIVACY_URL)}>
+                <Text style={styles.link} onPress={() => openLink(PRIVACY_URL)}>
                   politique de confidentialité
                 </Text>
                 .
