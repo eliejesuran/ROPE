@@ -6,8 +6,10 @@ const { authenticate } = require('../middleware/auth');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
 const { notifyNewReport } = require('../services/moderationAlerts');
+const { otherParticipant } = require('../services/delivery');
 const { isUuid, isText } = require('../services/validate');
 const { consume } = require('../services/quota');
+const { isMember, wasThere, shareGroup } = require('../services/groups');
 
 router.use(authenticate);
 
@@ -18,16 +20,18 @@ const REPORTS_MAX_PER_DAY = 20;   // par compte : chacun prévient les modérate
 /**
  * POST /api/moderation/reports
  * Body: { conversationId, reason: 'harassment'|'spam'|'illegal'|'other', details?: string (≤ 500) }
+ * Dans un groupe : { groupId, userId? } à la place de conversationId. Sans userId, tout le groupe est visé.
  * Le contenu des messages n'est pas transmis : le serveur ne peut pas le lire.
  * Le signalement est enregistré pour un traitement manuel.
  */
 router.post('/reports', async (req, res) => {
   try {
-    const { conversationId, reason, details } = req.body || {};
+    const { conversationId, groupId, userId: memberId, reason, details } = req.body || {};
     const userId = req.userId;
 
-    if (!isUuid(conversationId)) {
-      return res.status(400).json({ error: 'conversationId invalide' });
+    const inGroup = groupId !== undefined;
+    if (inGroup ? !isUuid(groupId) || (memberId != null && !isUuid(memberId)) : !isUuid(conversationId)) {
+      return res.status(400).json({ error: inGroup ? 'Groupe invalide' : 'conversationId invalide' });
     }
     if (!REASONS.includes(reason)) {
       return res.status(400).json({ error: 'Motif de signalement invalide' });
@@ -37,14 +41,16 @@ router.post('/reports', async (req, res) => {
       return res.status(400).json({ error: `Précisions : texte de ${DETAILS_MAX} caractères maximum` });
     }
 
-    const { rows } = await pool.query(
-      `SELECT participant_a, participant_b FROM conversations
-       WHERE id = $1 AND (participant_a = $2 OR participant_b = $2)`,
-      [conversationId, userId]
-    );
-    if (!rows.length) return res.status(403).json({ error: 'Forbidden' });
-
-    const reportedId = rows[0].participant_a === userId ? rows[0].participant_b : rows[0].participant_a;
+    let reportedId = null;
+    if (inGroup) {
+      if (!(await isMember(groupId, userId)) || (memberId && !(await wasThere(groupId, memberId)))) {
+        return res.status(403).json({ error: 'Signalement impossible depuis ce groupe. Écrivez à support@ropeapp.eu.' });
+      }
+      reportedId = memberId ?? null;
+    } else {
+      reportedId = await otherParticipant(conversationId, userId);
+      if (!reportedId) return res.status(403).json({ error: 'Forbidden' });
+    }
 
     // Redis en panne : le signalement passe
     const used = await consume(`reports:${userId}`).catch(() => 0);
@@ -53,10 +59,10 @@ router.post('/reports', async (req, res) => {
     }
 
     const { rows: inserted } = await pool.query(
-      `INSERT INTO reports (reporter_id, reported_id, conversation_id, reason, details)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO reports (reporter_id, reported_id, conversation_id, group_id, reason, details)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id`,
-      [userId, reportedId, conversationId, reason, details || null]
+      [userId, reportedId, inGroup ? null : conversationId, inGroup ? groupId : null, reason, details || null]
     );
 
     logger.warn('Report received', { reportId: inserted[0].id, reason });
@@ -94,7 +100,8 @@ router.get('/blocks', async (req, res) => {
 
 /**
  * POST /api/moderation/blocks
- * Body: { userId }. Le blocage ne peut être posé qu'entre deux personnes ayant une conversation.
+ * Body: { userId }. Entre deux personnes ayant une conversation, ou un groupe en commun. Dans un
+ * groupe, celui qui bloque ne reçoit plus les messages de l'autre (services/groups.js).
  */
 router.post('/blocks', async (req, res) => {
   try {
@@ -115,7 +122,9 @@ router.post('/blocks', async (req, res) => {
        LIMIT 1`,
       [userId, targetId]
     );
-    if (!rows.length) return res.status(404).json({ error: 'Conversation introuvable' });
+    if (!rows.length && !(await shareGroup(userId, targetId))) {
+      return res.status(404).json({ error: 'Conversation introuvable' });
+    }
 
     await pool.query(
       `INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2)

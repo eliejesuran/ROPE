@@ -2,8 +2,9 @@
 // sur le téléphone de l'expéditeur : la clé voyage dans le message, lui-même
 // chiffré de bout en bout. Il ne sait pas s'il s'agit d'une photo ou d'une voix.
 //
-// Gardé le moins longtemps possible : effacé dès que le destinataire l'a reçu,
-// à l'expiration ou à la suppression du message, et après 30 jours au plus.
+// Gardé le moins longtemps possible : effacé dès que le destinataire l'a reçu
+// (dans un groupe : dès que tous l'ont reçu), à l'expiration ou à la suppression
+// du message, et après 30 jours au plus (groupe : 14, voir services/groups.js).
 const { pool } = require('../models/db');
 
 const MB = 1024 * 1024;
@@ -26,7 +27,29 @@ async function isFull(ownerId, size) {
      FROM media`,
     [ownerId]
   );
-  return Number(rows[0].used) + size > totalMax() || Number(rows[0].own) + size > PENDING_MAX_PER_USER;
+  const used = Number(rows[0].used);
+  const excess = Number(rows[0].own) + size - PENDING_MAX_PER_USER;
+  if (excess <= 0) return used + size > totalMax();
+  const freed = await dropOldestInGroups(ownerId, excess);
+  return freed < excess || used - freed + size > totalMax();
+}
+
+/**
+ * Dans un groupe, un seul membre absent, ou qui ne télécharge pas les photos,
+ * retient chaque fichier : les plus anciens cèdent leur place, plutôt que
+ * d'empêcher l'expéditeur d'en envoyer d'autres. Rend la place libérée.
+ */
+async function dropOldestInGroups(ownerId, needed) {
+  const { rows } = await pool.query(
+    `DELETE FROM media WHERE id IN (
+       SELECT id FROM (
+         SELECT id, size, SUM(size) OVER (ORDER BY created_at, id) AS upto
+         FROM media WHERE owner_id = $1 AND group_message_id IS NOT NULL
+       ) t WHERE upto - size < $2)
+     RETURNING size`,
+    [ownerId, needed]
+  );
+  return rows.reduce((sum, r) => sum + r.size, 0);
 }
 
 const uploading = new Map();                   // compte → envois en cours
@@ -51,21 +74,21 @@ function startUpload(userId) {
  * réponse perdue, il n'est pas enregistré deux fois. Faux si l'identifiant est
  * déjà pris par quelqu'un d'autre.
  */
-async function store({ id, ownerId, conversationId, data }) {
+async function store({ id, ownerId, conversationId = null, groupId = null, data }) {
   await pool.query(
-    `INSERT INTO media (id, owner_id, conversation_id, size, data, expires_at)
-     VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(days => $6))
+    `INSERT INTO media (id, owner_id, conversation_id, group_id, size, data, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, NOW() + make_interval(days => $7))
      ON CONFLICT (id) DO NOTHING`,
-    [id, ownerId, conversationId, data.length, data, UNSENT_KEEP_DAYS]
+    [id, ownerId, conversationId, groupId, data.length, data, UNSENT_KEEP_DAYS]
   );
-  return belongsTo(id, ownerId, conversationId);
+  return belongsTo(id, ownerId, conversationId ?? groupId);
 }
 
-/** Vrai si ce fichier attend bien, envoyé par ce compte dans cette conversation. */
-async function belongsTo(id, ownerId, conversationId) {
+/** Vrai si ce fichier attend bien, envoyé par ce compte dans cette conversation ou ce groupe. */
+async function belongsTo(id, ownerId, placeId) {
   const { rows } = await pool.query(
-    'SELECT 1 FROM media WHERE id = $1 AND owner_id = $2 AND conversation_id = $3 AND expires_at > NOW()',
-    [id, ownerId, conversationId]
+    `SELECT 1 FROM media WHERE id = $1 AND owner_id = $2 AND $3 IN (conversation_id, group_id) AND expires_at > NOW()`,
+    [id, ownerId, placeId]
   );
   return rows.length > 0;
 }
@@ -80,28 +103,34 @@ async function attach(id, messageId, messageExpiresAt) {
   );
 }
 
-/** Le fichier, si `userId` participe à sa conversation. */
+/** Le fichier, si `userId` participe à sa conversation ou, dans un groupe, s'il l'attend encore. */
 async function read(id, userId) {
   const { rows } = await pool.query(
-    `SELECT m.data FROM media m JOIN conversations c ON c.id = m.conversation_id
+    `SELECT m.data FROM media m LEFT JOIN conversations c ON c.id = m.conversation_id
      WHERE m.id = $1 AND m.expires_at > NOW()
-       AND (c.participant_a = $2 OR c.participant_b = $2)`,
+       AND (c.participant_a = $2 OR c.participant_b = $2
+            OR EXISTS (SELECT 1 FROM media_waiting w WHERE w.media_id = m.id AND w.user_id = $2))`,
     [id, userId]
   );
   return rows[0]?.data ?? null;
 }
 
 /**
- * Le destinataire l'a rangé sur son téléphone, ou l'expéditeur y renonce : le
- * serveur n'en a plus besoin.
+ * Le destinataire l'a rangé sur son téléphone : le serveur n'en a plus besoin.
+ * Dans un groupe, il attend que chacun l'ait fait.
  */
 async function remove(id, userId) {
-  await pool.query(
+  const { rowCount } = await pool.query(
     `DELETE FROM media m USING conversations c
      WHERE m.id = $1 AND c.id = m.conversation_id
        AND (c.participant_a = $2 OR c.participant_b = $2)`,
     [id, userId]
   );
+  if (rowCount) return;
+  const waited = await pool.query('DELETE FROM media_waiting WHERE media_id = $1 AND user_id = $2', [id, userId]);
+  if (!waited.rowCount) return;
+  await pool.query(
+    `DELETE FROM media m WHERE m.id = $1 AND NOT EXISTS (SELECT 1 FROM media_waiting w WHERE w.media_id = m.id)`, [id]);
 }
 
 async function purgeExpiredMedia() {

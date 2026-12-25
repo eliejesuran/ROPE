@@ -39,8 +39,10 @@ base="$DEST/rope-$(date -u +%Y%m%d-%H%M%S)"
 trap 'rm -f "$base.dump.age.part" "$base.env.age.part"' EXIT
 
 # Sans le contenu de « media » : photos et vocaux en transit, déjà sur le
-# téléphone de l'expéditeur, et lourds
+# téléphone de l'expéditeur, et lourds. Ni de « media_waiting », qui y renvoie :
+# la restauration échouerait
 compose exec -T postgres pg_dump -U rope_user -d rope_db --format=custom --exclude-table-data=media \
+  --exclude-table-data=media_waiting \
   | age -r "$recipient" > "$base.dump.age.part"
 age -r "$recipient" -o "$base.env.age.part" "$ENV_FILE"
 

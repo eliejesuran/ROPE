@@ -5,6 +5,7 @@ const { authenticate } = require('../middleware/auth');
 const { canReach, otherParticipant } = require('../services/delivery');
 const { consume } = require('../services/quota');
 const { isUuid, uuidParam } = require('../services/validate');
+const { isMember, NOT_MEMBER } = require('../services/groups');
 const media = require('../services/media');
 const logger = require('../services/logger');
 
@@ -16,16 +17,23 @@ const failed = (res, what, err) => {
   res.status(500).json({ error: 'Le serveur a rencontré un problème. Réessayez dans un instant.' });
 };
 
-/** Droit d'envoyer dans cette conversation, vérifié avant de lire le fichier. */
+/** Droit d'envoyer dans cette conversation ou ce groupe, vérifié avant de lire le fichier. */
 async function mayUpload(req, res, next) {
   try {
-    const { conversationId } = req.query;
+    const { conversationId, groupId } = req.query;
+    if (groupId !== undefined) {
+      if (!isUuid(groupId) || conversationId !== undefined) return res.status(400).json({ error: 'Groupe invalide' });
+      if (!(await isMember(groupId, req.userId))) return res.status(403).json({ error: NOT_MEMBER });
+      req.place = { groupId };
+      return next();
+    }
     if (!isUuid(conversationId)) return res.status(400).json({ error: 'Conversation invalide' });
     const recipientId = await otherParticipant(conversationId, req.userId);
     if (!recipientId) return res.status(403).json({ error: 'Forbidden' });
     if (!(await canReach(req.userId, recipientId))) {
       return res.status(403).json({ error: 'Ce contact ne peut pas recevoir ce message.' });
     }
+    req.place = { conversationId };
     next();
   } catch (err) {
     failed(res, 'access check', err);
@@ -40,7 +48,7 @@ function oneAtATime(req, res, next) {
   next();
 }
 
-/** PUT /api/media/:mediaId?conversationId=… — corps : les octets chiffrés */
+/** PUT /api/media/:mediaId?conversationId=… (ou groupId=…) — corps : les octets chiffrés */
 router.put(
   '/:mediaId',
   mayUpload,
@@ -49,13 +57,12 @@ router.put(
   async (req, res) => {
     try {
       const { mediaId } = req.params;
-      const { conversationId } = req.query;
       const data = req.body;
       if (!Buffer.isBuffer(data) || data.length === 0) {
         return res.status(400).json({ error: 'Fichier vide' });
       }
       // Déjà reçu, réponse perdue en route : ni quota ni deuxième copie
-      if (await media.belongsTo(mediaId, req.userId, conversationId)) {
+      if (await media.belongsTo(mediaId, req.userId, req.place.conversationId ?? req.place.groupId)) {
         return res.status(200).json({ success: true });
       }
 
@@ -77,10 +84,10 @@ router.put(
         return res.status(403).json({ error: 'Vous avez envoyé beaucoup de fichiers aujourd\'hui. Réessayez demain.' });
       }
 
-      if (!(await media.store({ id: mediaId, ownerId: req.userId, conversationId, data }))) {
+      if (!(await media.store({ id: mediaId, ownerId: req.userId, ...req.place, data }))) {
         return res.status(400).json({ error: 'Identifiant invalide' });
       }
-      logger.info('Media stored', { mediaId, conversationId });
+      logger.info('Media stored', { mediaId, ...req.place });
       res.status(201).json({ success: true });
     } catch (err) {
       failed(res, 'upload', err);

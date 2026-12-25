@@ -4,6 +4,7 @@ const logger = require('./logger');
 const { remindPendingReports } = require('./moderationAlerts');
 const { purgeExpiredMedia } = require('./media');
 const { dropClosedSessions } = require('./websocket');
+const { purgeGroupMessages, repairGroups } = require('./groups');
 
 /** Efface le contenu des messages éphémères arrivés à expiration. */
 async function purgeExpiredMessages() {
@@ -70,6 +71,8 @@ function schedule(expression, label, job, options) {
 function startCronJobs() {
   schedule('* * * * *', 'purge expired messages', purgeExpiredMessages);
   schedule('* * * * *', 'purge expired media', purgeExpiredMedia);
+  schedule('* * * * *', 'purge group messages', purgeGroupMessages);
+  schedule('*/10 * * * *', 'repair groups', repairGroups);
   schedule('*/10 * * * *', 'purge expired OTP codes', purgeExpiredOtpCodes);
   schedule('* * * * *', 'close dead sessions', dropClosedSessions);
   schedule('5 4 * * *', 'purge deleted messages', purgeDeletedMessages);

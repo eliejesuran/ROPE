@@ -5,12 +5,13 @@
 // apps déjà installées.
 const { pool } = require('../models/db');
 const { isUuid } = require('./validate');
+const { countUnreadInGroups } = require('./groups');
 
 /** Condition SQL, pour un message « m ». L'index idx_messages_unread la suit. */
 const UNREAD_SQL = `m.delivered_at IS NULL AND m.read_at IS NULL AND m.deleted_at IS NULL
   AND (m.expires_at IS NULL OR m.expires_at > NOW())`;
 
-/** Total de l'utilisateur, toutes conversations : le chiffre de la pastille. */
+/** Total de l'utilisateur, groupes compris (sauf en silencieux) : le chiffre de la pastille. */
 async function countUnread(userId) {
   const { rows } = await pool.query(
     `SELECT COUNT(*)::int AS n
@@ -19,7 +20,7 @@ async function countUnread(userId) {
        AND m.sender_id <> $1 AND ${UNREAD_SQL}`,
     [userId]
   );
-  return rows[0].n;
+  return rows[0].n + await countUnreadInGroups(userId);
 }
 
 /** Marque un message lu, si `userId` en est bien le destinataire. */

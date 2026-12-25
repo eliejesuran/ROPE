@@ -3,6 +3,8 @@ const express = require('express');
 const router = express.Router();
 const { authenticate, authenticateEvenDeleted } = require('../middleware/auth');
 const { dropClosedSessions } = require('../services/websocket');
+const { announceChange } = require('../services/groupEvents');
+const { forgetUser } = require('../services/groups');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
 
@@ -50,6 +52,9 @@ router.delete('/', authenticateEvenDeleted, async (req, res) => {
       [userId]
     );
 
+    // Groupes : ses messages sont effacés, et il n'en est plus membre
+    const left = await forgetUser(client, userId);
+
     // Données de session X3DH (clés publiques d'initialisation) liées au compte
     await client.query(
       `DELETE FROM x3dh_sessions
@@ -89,6 +94,7 @@ router.delete('/', authenticateEvenDeleted, async (req, res) => {
     logger.info('User account deleted (GDPR)', { userId });
     Promise.resolve().then(dropClosedSessions)
       .catch((err) => logger.error('WebSocket: closing sessions failed', { error: err.message }));
+    announceChange(left);
     res.json({ success: true, message: 'Your account and all data have been permanently deleted.' });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -127,6 +133,14 @@ router.get('/export', async (req, res) => {
       [userId]
     );
 
+    const { rows: groupRows } = await pool.query(
+      `SELECT gm.group_id, gm.is_admin, gm.muted, gm.joined_at,
+              (SELECT COUNT(*)::int FROM group_members x WHERE x.group_id = gm.group_id) AS members,
+              (SELECT COUNT(*)::int FROM group_messages m WHERE m.group_id = gm.group_id AND m.sender_id = $1) AS sent
+       FROM group_members gm WHERE gm.user_id = $1 ORDER BY gm.joined_at`,
+      [userId]
+    );
+
     res.json({
       exportedAt: new Date().toISOString(),
       user: {
@@ -141,6 +155,15 @@ router.get('/export', async (req, res) => {
         contactDisplayName: c.contact_display_name,
         startedAt: c.started_at,
         messageCount: parseInt(c.message_count),
+      })),
+      // Leur nom et les descriptions sont chiffrés : le serveur ne les connaît pas
+      groups: groupRows.map(g => ({
+        id: g.group_id,
+        joinedAt: g.joined_at,
+        admin: g.is_admin,
+        muted: g.muted,
+        memberCount: g.members,
+        messagesSentLast30Days: g.sent,
       })),
       note: 'Les messages sont chiffrés de bout en bout — le serveur ne conserve jamais le contenu en clair.',
     });

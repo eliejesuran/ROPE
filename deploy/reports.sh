@@ -20,7 +20,8 @@
 #
 # Le serveur ne voit jamais le contenu des messages : un signalement donne le
 # motif, les précisions écrites par son auteur et les comptes concernés
-# (identifiant interne et 4 derniers chiffres du numéro).
+# (identifiant interne et 4 derniers chiffres du numéro). Dans un groupe : le
+# membre visé, ou tout le groupe, avec les comptes de ses administrateurs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,12 +47,18 @@ SELECT left(r.id::text, 8) AS "signalement",
        CASE r.reason WHEN 'harassment' THEN 'harcèlement' WHEN 'spam' THEN 'spam'
                      WHEN 'illegal' THEN 'contenu illégal' ELSE 'autre' END AS "motif",
        r.details AS "précisions",
-       CASE WHEN visé.id IS NULL OR visé.deleted_at IS NOT NULL THEN 'compte supprimé'
+       CASE WHEN r.reported_id IS NULL AND r.group_id IS NOT NULL THEN 'aucun en particulier : tout le groupe'
+            WHEN visé.id IS NULL OR visé.deleted_at IS NOT NULL THEN 'compte supprimé'
             ELSE '…' || visé.phone_last4 || '  (' || visé.id || ')'
                  || CASE WHEN visé.suspended_at IS NOT NULL
                          THEN '  SUSPENDU depuis le ' || to_char(visé.suspended_at AT TIME ZONE 'Europe/Brussels', 'DD/MM/YYYY')
                          ELSE '' END
        END AS "compte signalé",
+       -- Le nom d'un groupe est chiffré : on n'en connaît que les membres
+       (SELECT count(*) || ' membre(s), administré par ' || coalesce(string_agg(
+                 '…' || u.phone_last4 || ' (' || u.id || ')', ', ') FILTER (WHERE gm.is_admin), 'personne')
+        FROM group_members gm JOIN users u ON u.id = gm.user_id
+        WHERE gm.group_id = r.group_id HAVING count(*) > 0) AS "groupe",
        -- Un auteur qui a supprimé son compte devient anonyme (reporter_id NULL) :
        -- chacun de ses signalements compte alors pour un auteur.
        (SELECT count(*) || ' signalement(s), par ' ||

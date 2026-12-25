@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const logger = require('./services/logger');
 const { allowedOrigins, trustProxy } = require('./config/env');
-const { clientKey } = require('./services/clientKey');
+const { sessionKey } = require('./services/clientKey');
 
 const authRoutes = require('./routes/auth');
 const messageRoutes = require('./routes/messages');
@@ -14,6 +14,7 @@ const keysRoutes = require('./routes/keys');
 const pushRoutes = require('./routes/push');
 const moderationRoutes = require('./routes/moderation');
 const mediaRoutes = require('./routes/media');
+const groupRoutes = require('./routes/groups');
 
 function createApp() {
   const app = express();
@@ -32,14 +33,14 @@ function createApp() {
   }));
 
   if (process.env.NODE_ENV !== 'test') {
-    // Plafond global par IP. 100 requêtes / 15 min étaient épuisées en un peu
-    // plus d'une conversation ouverte (le polling de secours ne doit pas
-    // bloquer l'app entière, envoi compris). Les limites sensibles (OTP,
-    // vérification) restent définies dans routes/auth.js et Redis.
+    // Plafond global, par session, ou par adresse sans session. 100 requêtes /
+    // 15 min étaient épuisées en un peu plus d'une conversation ouverte (le
+    // polling de secours ne doit pas bloquer l'app entière, envoi compris). Les
+    // limites sensibles (OTP, vérification) restent dans routes/auth.js et Redis.
     app.use(rateLimit({
       windowMs: 15 * 60 * 1000,
       max: 1000,
-      keyGenerator: clientKey,
+      keyGenerator: sessionKey,
       standardHeaders: true,
       legacyHeaders: false,
       message: { error: 'Trop de demandes. Réessayez dans quelques minutes.' },
@@ -51,6 +52,8 @@ function createApp() {
 
   // Un message chiffré dépasse vite 10 ko (base64, accents, emoji)
   app.use('/api/messages', express.json({ limit: '64kb' }));
+  // Le même, avec une enveloppe par membre
+  app.use('/api/groups', express.json({ limit: '128kb' }));
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/health', (req, res) => {
@@ -64,6 +67,7 @@ function createApp() {
   app.use('/api/keys', keysRoutes);
   app.use('/api/push', pushRoutes);
   app.use('/api/moderation', moderationRoutes);
+  app.use('/api/groups', groupRoutes);
 
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 

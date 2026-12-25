@@ -1,33 +1,12 @@
 const { pool } = require('../models/db');
 const { getIO, isOnline } = require('../services/websocket');
-const { sendPushNotifications } = require('../services/push');
-const { countUnread } = require('../services/unread');
+const { notify } = require('../services/notify');
+const { BYTES_MAX_PER_DAY, ROW_BYTES, TTL_MAX_S, isTtl } = require('../services/messageLimits');
 const { isUuid, isText } = require('../services/validate');
 const { canReach, otherParticipant } = require('../services/delivery');
 const media = require('../services/media');
 const { consume } = require('../services/quota');
 const logger = require('../services/logger');
-
-// Par compte et par jour. Un message ordinaire pèse moins de 1 ko, enregistrement compris
-const BYTES_MAX_PER_DAY = 20 * 1024 * 1024;
-const ROW_BYTES = 512;
-
-const TTL_MAX_S = 365 * 24 * 60 * 60;   // l'app propose 7 jours au plus
-
-/** Notification au destinataire hors ligne, avec son nombre de messages non lus. */
-async function notifyRecipient(recipientId, conversationId) {
-  const { rows } = await pool.query(
-    'SELECT token FROM device_tokens WHERE user_id = $1',
-    [recipientId]
-  );
-  if (rows.length === 0) return;
-  await sendPushNotifications(rows.map(r => r.token), {
-    title: 'Nouveau message',
-    body: 'Vous avez reçu un message chiffré.',
-    badge: await countUnread(recipientId),
-    data: { conversationId },
-  });
-}
 
 /** Message déjà enregistré sous cet identifiant d'envoi, ou undefined. */
 async function findSent(senderId, clientId) {
@@ -53,11 +32,8 @@ exports.sendMessage = async (req, res) => {
       return res.status(400).json({ error: 'Message mal formé' });
     }
 
-    if (expiresIn !== undefined && expiresIn !== null) {
-      const ttl = Number(expiresIn);
-      if (!Number.isInteger(ttl) || ttl <= 0 || ttl > TTL_MAX_S) {
-        return res.status(400).json({ error: `expiresIn must be an integer between 1 and ${TTL_MAX_S} (seconds)` });
-      }
+    if (expiresIn != null && !isTtl(Number(expiresIn))) {
+      return res.status(400).json({ error: `expiresIn must be an integer between 1 and ${TTL_MAX_S} (seconds)` });
     }
 
     if (clientId != null && !isUuid(clientId)) {
@@ -139,7 +115,7 @@ exports.sendMessage = async (req, res) => {
     // Le message est enregistré : une notification qui échoue ne fait pas
     // échouer l'envoi, et l'expéditeur ne l'attend pas
     if (!isOnline(recipientId)) {
-      notifyRecipient(recipientId, conversationId)
+      notify(recipientId, conversationId)
         .catch(err => logger.error('Push notification failed', { error: err.message }));
     }
 

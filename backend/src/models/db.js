@@ -164,11 +164,74 @@ const SCHEMA = `
   -- Des octets chiffrés ne se compressent pas : inutile d'essayer
   ALTER TABLE media ALTER COLUMN data SET STORAGE EXTERNAL;
 
+  -- Groupes (services/groups.js). Le serveur connaît les membres. Le nom du
+  -- groupe et les descriptions voyagent chiffrés, comme les messages.
+  -- « id » d'un groupe et d'un message : tirés par l'app, un renvoi est reconnu.
+  CREATE TABLE IF NOT EXISTS groups (
+    id UUID PRIMARY KEY,
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_message_at TIMESTAMPTZ,
+    version INTEGER NOT NULL DEFAULT 0          -- augmente à chaque changement de membre
+  );
+  CREATE TABLE IF NOT EXISTS group_members (
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    muted BOOLEAN NOT NULL DEFAULT FALSE,      -- ni notification ni pastille
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (group_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS group_messages (
+    id UUID PRIMARY KEY,
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ciphertext TEXT NOT NULL,                  -- vidé dès que tous l'ont reçu
+    iv TEXT NOT NULL,
+    silent BOOLEAN NOT NULL DEFAULT FALSE,     -- nom, descriptions : ni notification ni non lu
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ
+  );
+  -- Clé d'un message, chiffrée pour un membre. La ligne attend sa lecture : elle
+  -- vaut « non lu », et disparaît une fois le message rangé sur son téléphone.
+  CREATE TABLE IF NOT EXISTS group_envelopes (
+    message_id UUID NOT NULL REFERENCES group_messages(id) ON DELETE CASCADE,
+    recipient_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_ik TEXT NOT NULL,                -- identité pour laquelle elle est chiffrée
+    envelope TEXT NOT NULL,
+    PRIMARY KEY (message_id, recipient_id)
+  );
+
+  -- Fichier envoyé dans un groupe : gardé tant qu'un membre ne l'a pas reçu
+  ALTER TABLE media ALTER COLUMN conversation_id DROP NOT NULL;
+  ALTER TABLE media ADD COLUMN IF NOT EXISTS group_id UUID REFERENCES groups(id) ON DELETE CASCADE;
+  ALTER TABLE media ADD COLUMN IF NOT EXISTS group_message_id UUID REFERENCES group_messages(id) ON DELETE CASCADE;
+  CREATE TABLE IF NOT EXISTS media_waiting (
+    media_id UUID NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (media_id, user_id)
+  );
+
+  -- L'app installée connaît les groupes (posé par GET /api/groups). Sans elle,
+  -- on ne peut pas être ajouté : les messages resteraient invisibles.
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS groups_ready BOOLEAN NOT NULL DEFAULT FALSE;
+
+  -- Signalement d'un groupe, ou d'un membre dans un groupe
+  ALTER TABLE reports ADD COLUMN IF NOT EXISTS group_id UUID REFERENCES groups(id) ON DELETE SET NULL;
+
   -- Indexes
   CREATE INDEX IF NOT EXISTS idx_media_conversation ON media(conversation_id);
   CREATE INDEX IF NOT EXISTS idx_media_message ON media(message_id);
   CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner_id);
   CREATE INDEX IF NOT EXISTS idx_media_expires ON media(expires_at);
+  CREATE INDEX IF NOT EXISTS idx_media_group ON media(group_id);
+  CREATE INDEX IF NOT EXISTS idx_media_group_message ON media(group_message_id);
+  CREATE INDEX IF NOT EXISTS idx_media_waiting_user ON media_waiting(user_id);
+  CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+  CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, sent_at, id);
+  CREATE INDEX IF NOT EXISTS idx_group_messages_sender ON group_messages(sender_id);
+  CREATE INDEX IF NOT EXISTS idx_group_messages_expires ON group_messages(expires_at) WHERE expires_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_group_envelopes_recipient ON group_envelopes(recipient_id);
   CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(blocked_id);
   CREATE INDEX IF NOT EXISTS idx_reports_reported ON reports(reported_id);
   CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, sent_at DESC);

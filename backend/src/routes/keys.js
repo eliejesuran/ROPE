@@ -3,32 +3,19 @@ const router = express.Router();
 const { authenticate } = require('../middleware/auth');
 const { pool } = require('../models/db');
 const logger = require('../services/logger');
-const { consume } = require('../services/quota');
+const { takeBundle } = require('../services/keyBundles');
+const { announceChange } = require('../services/groupEvents');
+const { forgetPending, groupIdsOf } = require('../services/groups');
 const { isUuid, isId, isText, uuidParam } = require('../services/validate');
 
 const OPK_MAX_PER_UPLOAD = 100;
 const OPK_MAX_STORED = 200;    // par compte : l'app en garde une dizaine
-const OPK_MAX_PER_PAIR = 5;   // par jour : une conversation en demande une, plus une par réinstallation
 
 router.use(authenticate);
 router.param('userId', uuidParam);
 router.param('conversationId', uuidParam);
 
 const isOptionalId = (value) => value == null || isId(value);
-
-/**
- * Les clés à usage unique sont en nombre limité : sans plafond, un contact
- * pourrait vider celles d'un autre. Au-delà, la session s'établit sans elle
- * (prévu par X3DH). Redis indisponible : on sert la clé.
- */
-async function mayTakeOneTimeKey(callerId, targetId) {
-  try {
-    return await consume(`opk:${callerId}:${targetId}`) <= OPK_MAX_PER_PAIR;
-  } catch (err) {
-    logger.warn('keys/bundle : quota indisponible', { error: err.message });
-    return true;
-  }
-}
 
 async function haveConversation(a, b) {
   const { rows } = await pool.query(
@@ -61,7 +48,8 @@ router.put('/bundle', async (req, res) => {
       'SELECT ik_pub FROM device_keys WHERE user_id = $1',
       [req.userId]
     );
-    if (prevRows.length > 0 && prevRows[0].ik_pub !== ikPub) {
+    const newIdentity = prevRows.length > 0 && prevRows[0].ik_pub !== ikPub;
+    if (newIdentity) {
       await pool.query('DELETE FROM one_time_prekeys WHERE user_id = $1', [req.userId]);
       await pool.query(
         `DELETE FROM x3dh_sessions WHERE conversation_id IN (
@@ -85,6 +73,9 @@ router.put('/bundle', async (req, res) => {
          END`,
       [req.userId, ikPub, ikSigningPub, spkPub, spkSig, spkId]
     );
+    // Messages de groupe chiffrés pour un ancien téléphone : plus personne ne les lira
+    await forgetPending(req.userId, ikPub);
+    if (newIdentity) announceChange(await groupIdsOf(req.userId));
 
     const { rows: [stored] } = await pool.query(
       'SELECT COUNT(*)::int AS n FROM one_time_prekeys WHERE user_id = $1', [req.userId]);
@@ -135,34 +126,9 @@ router.get('/bundle/:userId', async (req, res) => {
 
     if (!(await haveConversation(req.userId, userId))) return res.status(403).json({ error: 'Forbidden' });
 
-    const { rows: keyRows } = await pool.query(
-      'SELECT ik_pub, ik_signing_pub, spk_pub, spk_sig, spk_id FROM device_keys WHERE user_id = $1',
-      [userId]
-    );
-    if (keyRows.length === 0) return res.status(404).json({ error: 'No key bundle for this user' });
-
-    // Atomically consume one OPK
-    let opk = null;
-    if (await mayTakeOneTimeKey(req.userId, userId)) {
-      const { rows } = await pool.query(
-        `DELETE FROM one_time_prekeys
-         WHERE id = (SELECT id FROM one_time_prekeys WHERE user_id = $1 ORDER BY key_id LIMIT 1)
-         RETURNING key_id, opk_pub`,
-        [userId]
-      );
-      if (rows.length > 0) opk = { id: rows[0].key_id, pub: rows[0].opk_pub };
-    }
-
-    const k = keyRows[0];
-    res.json({
-      userId,
-      ikPub: k.ik_pub,
-      ikSigningPub: k.ik_signing_pub,
-      spkPub: k.spk_pub,
-      spkSig: k.spk_sig,
-      spkId: k.spk_id,
-      opk,
-    });
+    const bundle = await takeBundle(req.userId, userId);
+    if (!bundle) return res.status(404).json({ error: 'No key bundle for this user' });
+    res.json(bundle);
   } catch (err) {
     logger.error('keys/bundle fetch error', { error: err.message });
     res.status(500).json({ error: 'Failed to fetch key bundle' });
