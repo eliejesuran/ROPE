@@ -16,14 +16,14 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 - **Groupes** : serveur et site en ligne depuis le 25/12 (`23265efa`), **pas encore essayés sur de vrais iPhone**. Le build iPhone lancé le 25/12 à 19 h 30 (`c4b9c8ba`) les contient, avec le bouton ＋ et la recherche générale. Il ne s'installe que sur les 2 premiers : pour le 3ᵉ, l'enregistrer puis refaire un build (voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md), « Ajouter un testeur »). On ne peut ajouter à un groupe que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
 - **iOS** : build interne (profil `preview`) pour 2 iPhone (un 3ᵉ à venir), à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
-- **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
+- **Avant l'ouverture au public** : SMSBOX (intégré, jamais essayé avec une vraie clé ; Infobip en secours), Belgique seule, voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md) « Passage à SMSBOX » ; `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
 
 ## Commandes
 
 ```bash
 docker compose up -d && curl http://localhost:3000/health      # backend local, OTP 123456
 cd mobile && npx expo start --dev-client                       # adresse du backend déduite de Metro, port 3000
-cd backend && npm test                                         # 348 tests, ~1 min. ⚠ vide la base locale
+cd backend && npm test                                         # 357 tests, ~1 min. ⚠ vide la base locale
 cd mobile && npx jest && npx tsc --noEmit                      # 605 tests + types
 cd mobile && npx expo-doctor                                   # après tout changement de dépendance, puis ouvrir l'app
 ```
@@ -98,7 +98,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 **Backend (`backend/src/`)** : `app.js` (Express, limites), `index.js` (démarrage), `config/env.js` (refus de démarrer si config dangereuse), `models/db.js` (schéma), `middleware/auth.js` (jeton, session fermée, compte suspendu)
 - `controllers/authController.js` : OTP, comptes de revue, refresh · `messagesController.js` : envoi, lecture, suppression, push
 - `routes/contacts.js` : `find` (crée la conversation), `match` (synchronisation), `conversations` · `account.js` : suppression, export, nom · `keys.js` : bundles et inits X3DH · `moderation.js` : signalements, blocages · `media.js` : photos et vocaux chiffrés · `groups.js` : groupes, membres, messages · `push.js`
-- `services/` : `session` (jetons, fermeture), `clientKey` (session ou adresse pour les limites, bloc IPv6), `groups` (règles et SQL des groupes), `groupEvents` (temps réel), `keyBundles` (clés publiques remises), `messageLimits`, `notify` (qui prévenir), `delivery` (qui peut écrire à qui), `media`, `websocket`, `push`, `unread` (non lus), `quota` et `redis`, `validate` (formats, `UserError`), `sms` (Infobip), `cron` (purges), `suspension`, `moderationAlerts`, `logger`
+- `services/` : `session` (jetons, fermeture), `clientKey` (session ou adresse pour les limites, bloc IPv6), `groups` (règles et SQL des groupes), `groupEvents` (temps réel), `keyBundles` (clés publiques remises), `messageLimits`, `notify` (qui prévenir), `delivery` (qui peut écrire à qui), `media`, `websocket`, `push`, `unread` (non lus), `quota` et `redis`, `validate` (formats, `UserError`), `sms` (SMSBOX ou Infobip), `cron` (purges), `suspension`, `moderationAlerts`, `logger`
 - `__tests__/bugsConnus.test.js` : bugs trouvés, tous corrigés. Un nouveau bug s'y écrit en `test.failing` (rouge = corrigé, passer en `test`)
 
 **Mobile (`mobile/`)** : `App.tsx` (écrans `conversations | profile | chat | newGroup | group`, question du nom, notification touchée)

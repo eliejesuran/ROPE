@@ -73,8 +73,10 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30d}
       SERVER_PEPPER: ${SERVER_PEPPER:?SERVER_PEPPER manquant dans .env.production}
       OTP_BYPASS_ENABLED: "false"
-      INFOBIP_BASE_URL: ${INFOBIP_BASE_URL:?INFOBIP_BASE_URL manquant dans .env.production}
-      INFOBIP_API_KEY: ${INFOBIP_API_KEY:?INFOBIP_API_KEY manquant dans .env.production}
+      # SMSBOX ou Infobip : config/env.js refuse le démarrage s'il manque les deux
+      SMSBOX_API_KEY: ${SMSBOX_API_KEY:-}
+      INFOBIP_BASE_URL: ${INFOBIP_BASE_URL:-}
+      INFOBIP_API_KEY: ${INFOBIP_API_KEY:-}
       SMS_SENDERS: ${SMS_SENDERS:-}
       SMS_MAX_PER_DAY: ${SMS_MAX_PER_DAY:-500}
       ALLOWED_ORIGINS: https://${SITE_DOMAIN:?SITE_DOMAIN manquant dans .env.production}

@@ -11,7 +11,7 @@ Production : serveur UpCloud à Francfort, API `https://api.ropeapp.eu`, site `h
 | Redis | Self-hosted sur le VPS (container Docker) | Quotas seulement (codes SMS, synchronisation des contacts), rien à persister |
 | Reverse proxy + TLS | **Caddy** (Let's Encrypt auto) | Remplace Nginx, zéro config SSL |
 | Domaine | **Infomaniak** (Suisse, pays reconnu adéquat par l'UE) | Registrar et DNS ; le MX pointe vers la messagerie Infomaniak (adresses `support@`, `privacy@`) |
-| SMS OTP | **Infobip** (déjà intégré) ou un fournisseur européen | Contrat avec Infobip Ltd (Royaume-Uni, pays adéquat). Données dans ses centres de données de l'UE par défaut (DPA, art. 6.2), mais support possible depuis hors UE : demander par écrit la région UE verrouillée |
+| SMS OTP | **SMSBOX** (JAAN bv, Belgique ; premier choix, compte en cours) ou **Infobip** : les deux sont intégrés | SMSBOX : serveurs en Belgique, numéro court 8xxx partagé inclus, crédits prépayés, numéros et textes gardés 13 mois. Infobip : contrat avec Infobip Ltd (Royaume-Uni, pays adéquat). Données dans ses centres de données de l'UE par défaut (DPA, art. 6.2), mais support possible depuis hors UE : demander par écrit la région UE verrouillée |
 | Push notifications | **Expo Push Service** (intermédiaire US) | Jeton de l'appareil, texte générique, identifiant de conversation et nombre de non lus : pas de contenu |
 | Object storage (futures pièces jointes) | **UpCloud Managed Object Storage** (région EU) | Compatible S3 |
 | Monitoring | **Grafana Cloud EU** (région Frankfurt) ou self-hosted | Stack Grafana+Prometheus sur le VPS |
@@ -59,9 +59,9 @@ Test local de la pile complète (sans toucher la pile de dev) : `API_DOMAIN=api.
 
 ⚠️ **`SERVER_PEPPER` ne change jamais après la mise en ligne** : tous les numéros sont hachés avec, un nouveau pepper rend chaque compte introuvable. `JWT_SECRET` peut tourner (tout le monde est déconnecté).
 
-## Test fermé (en place depuis le 21/12, en attendant Infobip)
+## Test fermé (en place depuis le 21/12, en attendant les SMS)
 
-Le backend refuse de démarrer sans Infobip. Pour tester à quelques personnes sans SMS :
+Le backend refuse de démarrer sans fournisseur de SMS. Pour tester à quelques personnes sans SMS :
 
 ```
 INFOBIP_BASE_URL=https://sms-desactive.invalid   # .invalid ne se résout jamais : aucun numéro ne sort du serveur
@@ -71,7 +71,12 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 
 - Les numéros listés se connectent avec leur code fixe ; tout autre numéro reçoit une erreur (l'envoi du SMS échoue) : personne d'autre ne peut créer de compte.
 - Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
-- Passage à Infobip (pas à pas : `00-MISE-EN-LIGNE.md` du dossier de soumission) : vraie URL et vraie clé, `SMS_SENDERS`, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et demander la région UE verrouillée (checklist sécurité, ligne DPA).
+- **Passage à SMSBOX** : à faire à l'ouverture, pas avant. Dès que la clé est là, **tout numéro belge peut créer un compte**.
+  1. Politique de confidentialité (FR et EN) et `docs/RGPD.md` : SMSBOX à la place d'Infobip, Belgique, 13 mois. Publier avant le premier SMS.
+  2. Clé dans *Settings → API* chez SMSBOX : service **SMS** seulement, adresse IP du serveur.
+  3. Dans `.env.production` : `SMSBOX_API_KEY=…`, `SMS_SENDERS=+32:ROPE` (la Belgique seule ; le nom n'y est pas utilisé, SMSBOX met son 8xxx), `SMS_MAX_PER_DAY=50` tant que le crédit est petit (250 crédits = environ 156 SMS). Les lignes `INFOBIP_*` ne servent plus.
+  4. Même commande `up -d`, puis un essai avec un numéro absent de `REVIEW_ACCOUNTS`. En cas d'échec : `logs backend | grep "SMS refusé"`, le `code` est expliqué dans la [documentation](https://www.smsbox.be/en/api-documentation/reference) (10 = plus de crédit, 4 = clé refusée).
+- Passage à Infobip, à défaut (pas à pas : `00-MISE-EN-LIGNE.md` du dossier de soumission) : vraie URL et vraie clé, `SMS_SENDERS`, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et demander la région UE verrouillée (checklist sécurité, ligne DPA).
 
 ### Ajouter un testeur
 
@@ -165,14 +170,15 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 |---|---|---|---|
 | `JWT_SECRET` | `dev_jwt_secret_...` | secret 64 chars aléatoires | Signer les tokens |
 | `SERVER_PEPPER` | `dev_pepper_...` | secret 64 chars aléatoires | HMAC du numéro de téléphone |
-| `OTP_BYPASS_ENABLED` | `true` | `false` | Bypass SMS Infobip |
+| `OTP_BYPASS_ENABLED` | `true` | `false` | Pas de SMS : le code revient dans la réponse |
 | `OTP_BYPASS_CODE` | `123456` | *(non applicable)* | Code OTP fixe dev |
 | `DATABASE_URL` | `postgres://rope_user:...@localhost` | construite par `docker-compose.prod.yml` | PostgreSQL |
 | `DATABASE_SSL` | *(vide → pas de SSL)* | `disable` (base sur la même machine) ou `require` (base managée) | SSL PostgreSQL ; vide en prod = SSL vérifié |
 | `REDIS_URL` | `redis://localhost:6379` | `redis://redis:6379` (interne) | Quotas : codes SMS, synchronisation des contacts |
-| `INFOBIP_BASE_URL` | *(vide)* | URL personnelle Infobip, en `https://` | SMS OTP |
+| `SMSBOX_API_KEY` | *(vide)* | clé API SMSBOX | SMS OTP. Renseignée, elle l'emporte sur Infobip |
+| `INFOBIP_BASE_URL` | *(vide)* | URL personnelle Infobip, en `https://` (inutile avec SMSBOX) | SMS OTP |
 | `INFOBIP_API_KEY` | *(vide)* | clé API Infobip | SMS OTP |
-| `SMS_SENDERS` | *(vide)* | `+32:<numéro acheté>,+352:ROPE` | Expéditeur par pays, et liste des pays ouverts (aucun SMS ailleurs). La Belgique refuse « ROPE » : il faut un numéro. Vide = « ROPE » partout |
+| `SMS_SENDERS` | *(vide)* | `+32:<numéro acheté>,+352:ROPE` | Expéditeur par pays, et liste des pays ouverts (aucun SMS ailleurs). Belgique : `+32:ROPE` avec SMSBOX (il met son 8xxx), un numéro avec Infobip. Vide = « ROPE » partout, refusé au démarrage avec SMSBOX |
 | `SMS_MAX_PER_DAY` | *(vide → 500)* | *(vide → 500)* | SMS par jour, tous numéros confondus : borne la facture. Atteint : connexions par SMS refusées jusqu'au lendemain, le journal dit « plafond du jour atteint » |
 | `ALLOWED_ORIGINS` | *(vide → `*`)* | `https://ropeapp.eu` | CORS de l'API et de socket.io (navigateurs seulement) |
 | `TRUST_PROXY` | *(vide)* | `1` (Caddy) | `req.ip` = IP du client ; sans lui, rate-limit partagé par tous |
@@ -183,4 +189,4 @@ Les points marqués 🔒 sont imposés par le code ou la configuration : le serv
 | `PORT` | `3000` | `3000` (derrière Caddy) | Port HTTP |
 | `NODE_ENV` | `development` | `production` | Vérification de la config au démarrage, SSL DB, rate-limits stricts |
 
-En production, le backend **refuse de démarrer** si la configuration est dangereuse ou incomplète (bypass OTP, secret absent/court/de dev, Infobip, `ALLOWED_ORIGINS`, `TRUST_PROXY`, code de revue trivial) : voir `backend/src/config/env.js` et `docker compose ... logs backend`. Modèle complet : `.env.production.example`.
+En production, le backend **refuse de démarrer** si la configuration est dangereuse ou incomplète (bypass OTP, secret absent/court/de dev, aucun fournisseur de SMS, `ALLOWED_ORIGINS`, `TRUST_PROXY`, code de revue trivial) : voir `backend/src/config/env.js` et `docker compose ... logs backend`. Modèle complet : `.env.production.example`.

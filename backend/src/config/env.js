@@ -97,6 +97,11 @@ function parseModeratorPhones(raw) {
 // Non défini : expéditeur « ROPE » vers tous les pays.
 const DEFAULT_SMS_SENDER = 'ROPE';
 
+/** Fournisseur des SMS : SMSBOX dès que sa clé est là, sinon Infobip. */
+function smsProvider(env = process.env) {
+  return (env.SMSBOX_API_KEY || '').trim() ? 'smsbox' : 'infobip';
+}
+
 function parseSmsSenders(raw) {
   const senders = new Map();
   const value = (raw || '').trim();
@@ -212,16 +217,23 @@ function checkEnv(env = process.env) {
   if (!env.DATABASE_URL) errors.push('DATABASE_URL manquant');
   if (!env.REDIS_URL) errors.push('REDIS_URL manquant');
 
-  if (!env.INFOBIP_API_KEY) errors.push('INFOBIP_API_KEY manquant : aucun SMS ne partirait');
-  if (!/^https:\/\//.test(env.INFOBIP_BASE_URL || '')) {
-    errors.push('INFOBIP_BASE_URL manquant ou pas en https://');
+  const provider = smsProvider(env);
+  if (provider === 'infobip') {
+    if (!env.INFOBIP_API_KEY) errors.push('INFOBIP_API_KEY manquant (et pas de SMSBOX_API_KEY) : aucun SMS ne partirait');
+    if (!/^https:\/\//.test(env.INFOBIP_BASE_URL || '')) {
+      errors.push('INFOBIP_BASE_URL manquant ou pas en https://');
+    }
   }
 
-  if (smsSenders.size === 0) {
+  if (smsSenders.size === 0 && provider === 'smsbox') {
+    // Crédits prépayés : sans liste, un robot les viderait vers des numéros surtaxés
+    errors.push('SMS_SENDERS manquant : avec SMSBOX, la liste des pays ouverts est obligatoire (ex. +32:ROPE)');
+  } else if (smsSenders.size === 0) {
     warnings.push('SMS_SENDERS vide : SMS envoyés vers tous les pays, avec l\'expéditeur « ROPE » (refusé en Belgique)');
   }
   for (const [prefix, sender] of smsSenders) {
-    if (prefix.startsWith('+32') && !/^\d+$/.test(sender)) {
+    // SMSBOX impose son numéro court : l'expéditeur belge n'y sert à rien
+    if (provider === 'infobip' && prefix.startsWith('+32') && !/^\d+$/.test(sender)) {
       warnings.push('SMS_SENDERS : la Belgique (+32) n\'accepte pas les expéditeurs alphanumériques, un numéro est nécessaire');
     }
   }
@@ -267,6 +279,7 @@ module.exports = {
   databaseSsl,
   parseReviewAccounts,
   reviewCodeFor,
+  smsProvider,
   parseSmsSenders,
   smsSenderFor,
   parseModeratorPhones,

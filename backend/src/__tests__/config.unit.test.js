@@ -220,3 +220,23 @@ describe('SMS_SENDERS', () => {
     expect(ok.warnings.join()).not.toMatch(/SMS_SENDERS/);
   });
 });
+
+describe('SMSBOX', () => {
+  const smsbox = (overrides = {}) => prodEnv({
+    SMSBOX_API_KEY: 'cle', INFOBIP_API_KEY: '', INFOBIP_BASE_URL: '', SMS_SENDERS: '+32:ROPE', ...overrides,
+  });
+
+  it('suffit à lui seul : Infobip n\'est plus exigé, « ROPE » est admis pour la Belgique', () => {
+    const { errors, warnings } = checkEnv(smsbox());
+    expect(errors).toEqual([]);
+    expect(warnings.join()).not.toMatch(/SMS_SENDERS/);
+  });
+
+  it('exige la liste des pays ouverts', () => {
+    expect(checkEnv(smsbox({ SMS_SENDERS: '' })).errors.join()).toMatch(/SMS_SENDERS manquant/);
+  });
+
+  it('ni SMSBOX ni Infobip : démarrage refusé (clé faite d\'espaces comprise)', () => {
+    expect(checkEnv(smsbox({ SMSBOX_API_KEY: '  ' })).errors.join()).toMatch(/SMSBOX_API_KEY/);
+  });
+});
