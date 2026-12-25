@@ -14,6 +14,8 @@
  *           ROPE_BOT_PHOTO  (JPEG envoyé quand on lui écrit « photo »)
  *           ROPE_BOT_VOICE  (M4A envoyé quand on lui écrit « vocal »)
  *           ROPE_BOT_NAME   (nom du compte : dans un groupe, il répond quand on le nomme)
+ *           ROPE_BOT_CODE   (code fixe d'un compte de REVIEW_ACCOUNTS, avec
+ *                            EXPO_PUBLIC_API_URL : ouvre un compte de revue en production)
  * Il répond en citant le message, et renvoie les photos et vocaux reçus. Un
  * message caché, ou « caché », reçoit une réponse cachée ; « lien », une adresse web.
  *
@@ -67,9 +69,10 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
     // ── Connexion et publication des clés, comme authContext ────────────────
     const { devCode } = await bot.api.auth.requestOtp(PHONE);
-    if (!devCode) throw new Error('Le backend doit tourner avec OTP_BYPASS_ENABLED=true');
+    const code = process.env.ROPE_BOT_CODE ?? devCode;
+    if (!code) throw new Error('Le backend doit tourner avec OTP_BYPASS_ENABLED=true (ou ROPE_BOT_CODE)');
     const { publicKey: ikPub } = await bot.crypto.getOrCreateDeviceKeypair();
-    const { token, user } = await bot.api.auth.verifyOtp(PHONE, devCode, ikPub);
+    const { token, user } = await bot.api.auth.verifyOtp(PHONE, code, ikPub);
     await bot.store.setItemAsync('auth_token', token);
 
     const spk = await bot.crypto.getOrCreateSignedPreKey();
