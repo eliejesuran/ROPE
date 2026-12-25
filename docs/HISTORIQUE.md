@@ -97,9 +97,20 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | Messages vocaux, 5 min au plus, forme d'onde, un seul à la fois | `voice.ts`, `levels.ts`, `components/VoiceRecorder.tsx`, `VoiceBubble.tsx`, `Waveform.tsx` |
 | Répondre à un message précis ; toucher la citation y ramène | `content.ts`, `components/QuoteView.tsx` |
 | « Rétablir le nom d'origine » d'un contact | `ChatScreen.tsx` |
-| Étoiles affichées sur 5 (obtenues et restantes) | `components/Stars.tsx` |
 | « Ajouter par numéro » caché au-dessus de la liste, découvert en tirant vers le bas | `ConversationListScreen.tsx` |
 | Évaluation d'une version ordinateur : difficile, après le multi-appareils | `CLAUDE.md` |
+
+## Sprint 6 — Retours d'usage (25/12)
+
+| Fonctionnalité | Fichiers clés |
+|---|---|
+| Étoiles obtenues seulement, plus d'étoiles vides (demande de l'utilisateur) | `components/Stars.tsx` |
+| Prendre une photo dans l'app, en plus de la galerie | `photos.ts` (`takePhoto`), `Sheet.tsx` (`onClosed`), `app.json` |
+| 📷 et 🎤 plus petits, absents tant que le champ de texte est actif. Zone tactile gardée à 48 | `ChatScreen.tsx` |
+| Répondre en glissant un message, à gauche ou à droite | `components/SwipeRow.tsx` |
+| Début du dernier message, en gris, dans la liste des conversations, sans le marquer lu | `inbox.ts`, `backend` : `GET /api/messages/:id/peek` |
+| Message caché : le contact le touche pour le lire, la liste dit seulement « 🙈 Message caché ». Se cumule avec l'éphémère | `content.ts`, `ChatScreen.tsx` |
+| Glisser une conversation la marque non lue, ou lue | `conversationCache.ts` (`markUnread`), `ConversationListScreen.tsx` |
 
 ## Bugs corrigés — audit crypto (12/06/2026) et suites
 
@@ -152,4 +163,8 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | 41 | 🟠 Élevé | ✅ Corrigé 25/12 (audit) | `authController.js`, `session.js`, `auth.js` | Essais de code comptés trop tard ; session impossible à fermer avant ses 30 jours | Essai compté avant la comparaison ; un compte, une session (`users.token_version`). Tests : `session.test.js` |
 | 42 | 🟠 Élevé | ✅ Corrigé 25/12 (audit) | `messagesController.js`, `media.js`, `websocket.js`, `keys.js`, `push.js`, `moderation.js` | Plusieurs actions sans plafond par compte | Plafonds partout, et `SMS_MAX_PER_DAY`. Tests : `limits.test.js` |
 | 43 | 🟡 Moyen | ✅ Corrigé 25/12 (audit) | `login.ts` | Taper un autre numéro à la connexion effaçait les messages avant même la vérification du code ; une app réinstallée retrouvait la session sans code | Effacement après acceptation du code seulement ; app neuve : code demandé. Une mise à jour ne supprime rien. Tests : `login.test.ts` |
-| 44 | 🟡 Moyen | ✅ Corrigé 25/12 | `ConversationListScreen.tsx` | « Ajouter par numéro » restait visible au retour sur la liste, 19 fois sur 24 au simulateur. iOS réutilise une ancienne liste : `contentOffset`, inchangé à ses yeux, n'est pas appliqué | Position redonnée par `scrollToOffset` une fois la liste mesurée, tant qu'on n'y a pas touché. 25 affichages sur 25 |
+| 44 | 🟡 Moyen | ✅ Corrigé 25/12 | `ConversationListScreen.tsx` | « Ajouter par numéro » restait visible au retour sur la liste, 19 fois sur 24 au simulateur. iOS réutilise une ancienne liste : `contentOffset`, inchangé à ses yeux, n'est pas appliqué | Position redonnée par `scrollToOffset` une fois la liste mesurée, puis à chaque changement de taille du contenu, tant qu'on n'y a pas touché. 25 affichages sur 25 |
+| 45 | 🟡 Moyen | ✅ Corrigé 25/12 | `inbox.ts`, `ConversationListScreen.tsx` | Étoiles à jour seulement après ouverture de la conversation : les messages reçus n'étaient déchiffrés qu'à ce moment | La liste déchiffre elle-même les non lus pour son aperçu, et les compte |
+| 46 | ⚪ Mineur | ✅ Corrigé 25/12, avant livraison | `ChatScreen.tsx` | Micro resté pâle après un envoi : React réutilisait le bouton ↑ désactivé | Une `key` par bouton |
+| 47 | 🟡 Moyen | ✅ Corrigé 25/12 | `catchUp.ts`, `ChatScreen.tsx` | Contact tout neuf qui avait écrit plus d'une centaine de messages avant la première ouverture : les plus récents illisibles. Sans historique local, une seule page était lue, et le Double Ratchet refuse de sauter plus de 50 clés | Nombre de non lus demandé avant la première lecture (elle le remet à zéro), pages lues jusqu'à le couvrir. Tests : `catchUp.test.ts` |
+| 48 | 🟡 Moyen | ✅ Corrigés 25/12, avant livraison | `ConversationListScreen.tsx`, `ChatScreen.tsx` | Trouvés à la relecture : aperçu bloqué sur « Nouveau message » si la liste se rafraîchissait pendant la lecture ; calcul relancé deux fois par seconde après le départ d'une conversation éphémère ; photo cachée encore en plein écran au retour dans l'app, vocal caché qui continuait ; message en attente non relancé quand la liste recevait la réponse du contact ; 📷 et 🎤 parfois absents après un vocal | Aperçu relu après chaque passe et remplacé en bloc ; visionneuse et lecture fermées en quittant l'app ; `outbox.kick()` après réception |

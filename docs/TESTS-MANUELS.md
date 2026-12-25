@@ -33,6 +33,8 @@ Au simulateur, qui ne reçoit pas de vraie notification : `xcrun simctl push <ud
 3. A ouvre la conversation, revient à la liste, puis à l'écran d'accueil → plus de compteur ni de pastille
 4. A lit la conversation de B pendant que C écrit → au retour, seule la ligne de C est mise en évidence
 5. Déconnexion → la pastille disparaît
+6. B envoie un texte, A reste sur la liste → le début du texte apparaît en gris sous le nom, et la ligne **reste non lue**. B reçoit la même chose de A : « Vous : … »
+7. Glisser une conversation lue, à gauche ou à droite → « Non lue », point gris, pastille + 1. La glisser encore, ou l'ouvrir → la marque part. Une conversation qui a de vrais non lus ne se glisse pas
 
 ## Messages éphémères
 1. Ouvrir une conversation → appuyer sur le bouton `∞` à gauche de l'input → passer à `🔥1h`
@@ -41,16 +43,27 @@ Au simulateur, qui ne reçoit pas de vraie notification : `xcrun simctl push <ud
 4. Tester le cron : `UPDATE messages SET expires_at = NOW() - INTERVAL '1 second' WHERE id = '...';` → attendre 1 min → le message doit avoir `deleted_at` et `ciphertext = ''`
 5. Recharger la conversation → le message expiré n'apparaît plus
 
+## Messages cachés
+Les **deux** iPhone doivent avoir la nouvelle version : l'ancienne demande une mise à jour à la place du message.
+1. Bouton `∞` → « 🙈 Cacher le message » → 🙈 apparaît dans le bouton. Envoyer un texte, puis une photo
+2. Chez le contact : « 🙈 Message caché, toucher pour lire ». Toucher → le contenu s'affiche. Quitter la conversation, ou passer à une autre app, puis revenir → caché de nouveau, même si la photo était en plein écran
+3. Dans la liste des conversations, chez les deux : « 🙈 Message caché », jamais le contenu
+4. Appui long sur un message encore caché → pas de « Copier le texte » ; y répondre → la citation dit « 🙈 Message caché »
+5. Avec 🔥 1 h en plus → les deux indications se suivent, le message disparaît à l'heure dite
+6. Le réglage revient à « non caché » à chaque ouverture de la conversation : voulu
+
 ## Photos, vocaux, réponses
 Les **deux** iPhone doivent avoir la nouvelle version : l'ancienne affiche un texte illisible à la place.
 1. 📷 → choisir trois photos, en retirer une (✕), écrire une légende, ↑ → deux messages, la légende sous le dernier. Toucher une photo : plein écran, pincer pour agrandir
 2. 🎤 → iOS demande le micro la première fois. Attendre le point **rouge** avant de parler ; la forme d'onde bouge. ↑ envoie, « Annuler » efface. Même essai avec des écouteurs Bluetooth
 3. Écouter un vocal reçu, le mettre en pause, en lancer un autre (le premier s'arrête). Téléphone en mode silencieux : on l'entend quand même
-4. Appui long sur un message → « Répondre ». Toucher la citation, dans la bulle, ramène au message, encadré jusqu'au prochain défilement
+4. Glisser un message de côté, ou appui long → « Répondre ». Toucher la citation, dans la bulle, ramène au message, encadré jusqu'au prochain défilement
 5. Mode avion : envoyer une photo et un vocal → 🕓. Fermer l'app, couper le mode avion, rouvrir → ils partent seuls, une fois
 6. En base, après réception : `SELECT count(*) FROM media;` → 0
 7. Refuser le micro (Réglages → ROPE) → l'app l'explique et propose d'ouvrir les réglages
 8. Appel téléphonique pendant un enregistrement → l'app ne plante pas
+9. 📷 → « Prendre une photo » → iOS demande l'appareil photo la première fois → prendre, valider → la photo est prête à partir, et absente de la galerie. Refuser → l'app propose d'ouvrir les réglages. **Impossible au simulateur**, qui n'a pas d'appareil photo
+10. Toucher le champ de texte → 📷 et 🎤 disparaissent, ↑ reste. Fermer le clavier, champ vide → ils reviennent
 
 Au simulateur : au premier enregistrement, macOS demande d'autoriser le micro du Mac. Tant qu'on n'a pas répondu, tous les modules Expo de l'app attendent (rien ne s'enregistre plus).
 

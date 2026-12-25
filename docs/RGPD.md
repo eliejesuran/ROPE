@@ -37,7 +37,9 @@ Particulier résidant en Belgique, sans activité commerciale. Contact : privacy
 **Ce que nous ne collectons PAS :**
 - Numéro de téléphone en clair
 - Contenu des messages, des photos et des messages vocaux (chiffré côté client)
-- Galerie de photos : l'app ne reçoit que les photos choisies, dont le lieu, la date et l'appareil sont retirés avant l'envoi
+- Galerie de photos : l'app ne reçoit que les photos choisies ou prises dans l'app, dont le lieu, la date et l'appareil sont retirés avant l'envoi
+- Appareil photo : utilisé seulement quand l'utilisateur prend une photo ; elle n'est pas ajoutée à la galerie
+- Conversations marquées non lues à la main, messages cachés : connus des téléphones seulement
 - Carnet d'adresses (la synchronisation facultative ne laisse rien sur le serveur)
 - Surnoms donnés aux contacts et étoiles : ils restent sur le téléphone
 - Localisation

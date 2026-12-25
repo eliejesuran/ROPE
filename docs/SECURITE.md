@@ -67,6 +67,21 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 - **Métadonnées** : la photo est reconstruite en JPEG (1 600 px au plus). Lieu, date et modèle d'appareil disparaissent (vérifié sur une photo géolocalisée).
 - **Affichage** : une photo reçue n'est décodée que si c'est un JPEG de 4 096 px au plus. Une citation dont l'original n'est pas sur le téléphone est marquée « non vérifié ».
 - **Réponse à un message éphémère** : l'extrait n'est pas recopié, il survivrait à l'expiration.
+- **Appareil photo** : la photo prise dans l'app suit le même chemin (JPEG reconstruit, copie effacée) et n'est pas ajoutée à la galerie.
+
+## Message caché (`content.ts`)
+
+- Genre à part, `{kind: 'hidden', content: {…}}`, **dans** le texte chiffré : le serveur ne sait pas qu'un message est caché. Une app d'avant affiche « demande une version plus récente », jamais le contenu.
+- Tant que le contact ne l'a pas touché, le contenu n'apparaît ni dans la conversation, ni dans la liste, ni dans une citation, et ne se copie pas. Il se recache quand on quitte la conversation ou l'app.
+- C'est une discrétion d'affichage contre un regard par-dessus l'épaule, pas un verrou : le contact peut l'ouvrir, le relire et en faire une capture. Ne rien promettre de plus dans les textes.
+
+## Aperçu dans la liste (`inbox.ts`)
+
+- La liste affiche le début du dernier message : elle doit donc le déchiffrer. Elle lit les non lus par `GET /api/messages/:id/peek`, qui ne marque rien comme lu, et range les textes dans `messageStore`.
+- **Une clé sert une fois** : liste et conversation passent toutes deux par `openReceived`, qui partage le déchiffrement en cours d'un même message.
+- La liste ne crée ni ne refait **jamais** de session : si le déchiffrement échoue, elle affiche « Nouveau message », et c'est l'ouverture de la conversation qui répare.
+- Les messages se lisent dans l'ordre, tous les non lus d'abord : prendre seulement le dernier userait la réserve de clés sautées.
+- Marque « non lue » posée à la main : fichier chiffré du téléphone, effacé avec le compte. Le serveur n'en sait rien, la pastille d'une notification reçue app fermée ne la compte donc pas.
 
 ## Sessions du serveur (`services/session.js`)
 
