@@ -78,7 +78,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 Deux choses sans lien entre elles : le numéro sur le serveur (droit de se connecter), et l'iPhone chez Apple (droit d'installer l'app).
 
 1. **iPhone** : `cd mobile && npx eas-cli device:create` → « Website » → ouvrir le lien dans Safari **sur cet iPhone**, installer le profil. À faire **avant** le build : la liste des appareils est figée dedans.
-2. **Build**, dans un terminal, sans `--non-interactive` : `npx eas-cli build --profile preview --platform ios`. Se connecter à Apple et cocher **tous** les iPhone : c'est ce qui refait le profil d'installation. File d'attente constatée le 25/12 : environ 3 h.
+2. **Build**, dans un terminal, sans `--non-interactive` : `npx eas-cli build --profile preview --platform ios`. Se connecter à Apple et cocher **tous** les iPhone : c'est ce qui refait le profil d'installation. Durée très variable selon la file d'attente : de 4 min à plus de 3 h le 25/12.
 3. **Serveur** : ajouter `,+numéro:code` à la fin de `REVIEW_ACCOUNTS` dans `.env.production` (sans espace, 6 chiffres au hasard), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. Modifier le fichier ne suffit pas : il n'est lu qu'au démarrage.
 
 ## Sauvegardes

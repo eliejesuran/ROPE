@@ -13,7 +13,7 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 
 - **Production** : API `https://api.ropeapp.eu`, site `https://ropeapp.eu`. Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` se connectent, aucun SMS envoyé.
 - **Messages cachés** : une app d'avant cette version affiche « demande une version plus récente » à la place. Mettre à jour **les deux** iPhone, après le serveur (nouvelle route `peek` : sans elle, la liste dit seulement « Nouveau message »).
-- **Groupes** : serveur et site en ligne depuis le 25/12 (`23265efa`), build iPhone lancé le 25/12 au soir (`7f013dbd`), **pas encore essayés sur de vrais iPhone**. Ce build ne s'installe que sur les 2 premiers : pour le 3ᵉ, l'enregistrer puis refaire un build (voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md), « Ajouter un testeur »). On ne peut ajouter à un groupe que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
+- **Groupes** : serveur et site en ligne depuis le 25/12 (`23265efa`), dans le build iPhone du 25/12 au soir (`7f013dbd`), **pas encore essayés sur de vrais iPhone**. Le bouton ＋ et la recherche générale sont venus après ce build. Il ne s'installe que sur les 2 premiers : pour le 3ᵉ, l'enregistrer puis refaire un build (voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md), « Ajouter un testeur »). On ne peut ajouter à un groupe que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
 - **iOS** : build interne (profil `preview`) pour 2 iPhone (un 3ᵉ à venir), à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
 - **Avant l'ouverture au public** : Infobip payant (pays limités, région UE verrouillée), `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
@@ -24,7 +24,7 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 docker compose up -d && curl http://localhost:3000/health      # backend local, OTP 123456
 cd mobile && npx expo start --dev-client                       # adresse du backend déduite de Metro, port 3000
 cd backend && npm test                                         # 348 tests, ~1 min. ⚠ vide la base locale
-cd mobile && npx jest && npx tsc --noEmit                      # 599 tests + types
+cd mobile && npx jest && npx tsc --noEmit                      # 605 tests + types
 cd mobile && npx expo-doctor                                   # après tout changement de dépendance, puis ouvrir l'app
 ```
 
@@ -87,7 +87,8 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - 📷 et 🎤 s'effacent à la **première lettre**, pas au toucher du champ, et reviennent quand il est vide (demande de l'utilisateur).
 - Adresse web dans un message : `LinkedText`. `http(s)` seulement, et le lien ouvre toujours l'adresse que l'on voit. Un `Text` touchable garde les touchers pour lui : lui redonner l'appui long de la bulle.
 - Ne pas écrire « Double Ratchet » dans l'app : « Chiffré de bout en bout » suffit.
-- « Ajouter par numéro » est caché au-dessus de la liste, découvert en tirant : voulu. `contentOffset` seul ne suffit pas sur iOS, la position est redonnée après la mesure (bug 44).
+- La recherche dans tous les messages est cachée au-dessus de la liste, découverte en tirant : voulu. `contentOffset` seul ne suffit pas sur iOS, la position est redonnée après la mesure (bug 44). Contact et groupe s'ajoutent par le seul bouton ＋, en bas à droite (demande de l'utilisateur).
+- Message trouvé (`openAt`, `goingTo` dans `Conversation.tsx`) : il reste à l'écran quoi qu'il arrive autour, jusqu'au premier défilement, au clavier ou à un envoi.
 - `components/Conversation.tsx` sert aux conversations à deux **et** aux groupes : ce qui est propre à l'un reste dans `ChatScreen` ou `GroupScreen`. La liste est mémoïsée (`messageList`), taper ne la redessine pas. Tout nouvel état lu par `renderMessage` va dans ses dépendances.
 
 **Git** : commits en français, sans `Co-Authored-By`.
@@ -101,8 +102,8 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `__tests__/bugsConnus.test.js` : bugs trouvés, tous corrigés. Un nouveau bug s'y écrit en `test.failing` (rouge = corrigé, passer en `test`)
 
 **Mobile (`mobile/`)** : `App.tsx` (écrans `conversations | profile | chat | newGroup | group`, question du nom, notification touchée)
-- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `NewGroupScreen`, `GroupScreen`, `GroupInfoScreen`, `ProfileScreen` · `src/components/` : `Conversation` (liste, saisie, feuilles), `Page`, `ContactPicker`, `ReportReasons`, `useGroups`, `Sheet`, `SwipeRow`, `Stars`, `OfflineBanner`, `MessageSearch`, `Photo`, `VoiceRecorder`, `VoiceBubble`, `Waveform`, `QuoteView`, `LinkedText`, `useKeyboardOpen`
-- Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `inbox.ts` (déchiffrement partagé, aperçus de la liste), `outbox.ts` (file d'envoi, renvois), `connection.ts` (en ligne ou non), `composer.ts` (correction automatique à l'envoi), `search.ts` (recherche locale), `socket.ts`
+- `src/screens/` : `AuthScreen`, `ConversationListScreen`, `ChatScreen`, `NewGroupScreen`, `GroupScreen`, `GroupInfoScreen`, `ProfileScreen` · `src/components/` : `Conversation` (liste, saisie, feuilles), `Page`, `ContactPicker`, `ReportReasons`, `useGroups`, `Sheet`, `SwipeRow`, `Stars`, `OfflineBanner`, `MessageSearch`, `SearchEverywhere`, `Photo`, `VoiceRecorder`, `VoiceBubble`, `Waveform`, `QuoteView`, `LinkedText`, `useKeyboardOpen`
+- Messages : `crypto.ts`, `aes.ts`, `session.ts` (établissement, reset), `messageStore.ts` (texte local chiffré), `messageList.ts` (fusion), `catchUp.ts` (rattrapage), `inbox.ts` (déchiffrement partagé, aperçus de la liste), `outbox.ts` (file d'envoi, renvois), `connection.ts` (en ligne ou non), `composer.ts` (correction automatique à l'envoi), `search.ts` (recherche locale), `searchAll.ts` (tous les messages du téléphone), `socket.ts`
 - Groupes : `groups.ts` (actions, réception), `groupStore.ts` (membres, nom, descriptions ; n'importe ni `outbox` ni `groups`, sinon boucle), `groupCrypto.ts` (enveloppes)
 - Contenu : `content.ts` (texte, photo, vocal, citation, caché), `links.ts` (adresses web reconnues à l'affichage, ouverture), `photos.ts` (galerie, appareil photo, réduction), `voice.ts` et `levels.ts` (micro, lecture), `mediaFiles.ts` (chiffrement, fichiers), `media.ts` (aller-retour serveur, cache)
 - Contacts : `contact.ts` (nom affiché : surnom > carnet > profil > numéro), `contactBook.ts` (surnoms, carnet), `phonebook.ts` (synchronisation), `phone.ts` (format E.164), `region.ts` (pays du téléphone), `affinity.ts` (étoiles)
@@ -140,9 +141,8 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | **3. Plus tard** | | | |
 | 8 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)`. Transférer aussi les fichiers `media/` |
 | 9 | Version ordinateur | L | Voir ci-dessous ; après le n° 8 |
-| 10 | Recherche dans toutes les conversations | S | La recherche actuelle porte sur une conversation (`search.ts`) |
-| 11 | App en néerlandais et en anglais | M | |
-| 12 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
+| 10 | App en néerlandais et en anglais | M | |
+| 11 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
 
 **Avis vocal (n° 2), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. L'enregistreur existe (`VoiceRecorder`). À prévoir : politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.
 

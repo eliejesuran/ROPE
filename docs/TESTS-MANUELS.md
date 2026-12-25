@@ -70,7 +70,7 @@ Au simulateur : au premier enregistrement, macOS demande d'autoriser le micro du
 
 ## Groupes
 Les **deux** iPhone doivent avoir la nouvelle version, et l'avoir ouverte une fois après la mise à jour du serveur. Avec deux téléphones, un groupe de deux suffit ; à plusieurs, voir les robots plus bas.
-1. « ＋ Groupe » en haut de la liste → nom, description facultative, membres → « Créer le groupe ». L'autre iPhone le voit apparaître, avec son nom. Un contact dont l'app n'est pas à jour → « mettez d'abord ROPE à jour »
+1. Bouton **＋** en bas à droite → « Un groupe » → nom, description facultative, membres → « Créer le groupe ». L'autre iPhone le voit apparaître, avec son nom. Un contact dont l'app n'est pas à jour → « mettez d'abord ROPE à jour »
 2. Écrire, répondre, envoyer une photo et un vocal, un message caché, un éphémère → même comportement qu'à deux, avec le nom de l'auteur en couleur
 3. ⋯ → « Votre description » → « Papa de Léo » : elle apparaît chez l'autre, en petit, à côté du nom. La vider l'enlève
 4. ⋯ → « Groupe en silencieux » → l'autre écrit : pas de notification, pas de pastille sur l'icône, compteur **gris** dans la liste et 🔕
@@ -121,5 +121,6 @@ Dans le groupe : « Paul, bonjour » ou « bonjour tous » les fait répondre ; 
 9. **Dates** : une conversation de plusieurs jours montre « Hier », « Aujourd'hui » ou la date au-dessus du premier message de chaque jour
 10. **Copier** : appui long sur un message → « Copier le texte » → coller dans une autre app. Un appui court ferme seulement le clavier
 11. **Connexion** : taper `0470 12 34 56` → « Numéro complet : +32470123456 » s'affiche avant l'envoi (téléphone réglé sur la Belgique)
-12. **Ajouter un contact** : « Ajouter par numéro » est caché au-dessus de la liste. Tirer un peu vers le bas le découvre et il reste ; tirer plus met aussi la liste à jour ; remonter le cache. Sans aucune conversation, il est toujours visible. La conversation n'apparaît chez lui qu'au premier message
-13. **Rechercher** : conversation → `⋯` → « Rechercher un message ». « ete » trouve « Été ». Toucher un résultat ramène au message, encadré. Marche aussi en mode avion
+12. **Ajouter un contact** : bouton **＋** en bas à droite → « Un contact, par son numéro » → sa conversation s'ouvre. Numéro faux ou inconnu : un message le dit, et le numéro tapé reste. La conversation n'apparaît chez lui qu'au premier message
+13. **Rechercher** : tirer un peu la liste des conversations vers le bas découvre « Rechercher dans tous les messages » (tirer plus met aussi la liste à jour, remonter la cache). « ete » trouve « Été », groupes compris. Toucher un résultat ouvre la conversation sur ce message, encadré ; « Retour » ramène aux résultats. Marche aussi en mode avion
+14. **Rechercher dans une seule conversation** : `⋯` → « Rechercher un message »

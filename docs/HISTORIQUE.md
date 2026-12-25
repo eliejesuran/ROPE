@@ -97,7 +97,7 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | Messages vocaux, 5 min au plus, forme d'onde, un seul à la fois | `voice.ts`, `levels.ts`, `components/VoiceRecorder.tsx`, `VoiceBubble.tsx`, `Waveform.tsx` |
 | Répondre à un message précis ; toucher la citation y ramène | `content.ts`, `components/QuoteView.tsx` |
 | « Rétablir le nom d'origine » d'un contact | `ChatScreen.tsx` |
-| « Ajouter par numéro » caché au-dessus de la liste, découvert en tirant vers le bas | `ConversationListScreen.tsx` |
+| « Ajouter par numéro » caché au-dessus de la liste, découvert en tirant vers le bas (remplacé le 25/12 par la recherche, l'ajout est passé dans le bouton ＋) | `ConversationListScreen.tsx` |
 | Évaluation d'une version ordinateur : difficile, après le multi-appareils | `CLAUDE.md` |
 
 ## Sprint 6 — Retours d'usage (25/12)
@@ -123,6 +123,8 @@ Le travail à faire est dans [CLAUDE.md](../CLAUDE.md). Ce fichier garde ce qui 
 | Ne pas télécharger les photos : elles viennent quand on les touche, dans les 14 jours | `Photo.tsx` (`auto`), `media.ts` |
 | Signaler un groupe ou un membre, bloquer un membre | `ReportReasons.tsx`, `routes/moderation.js`, `deploy/reports.sh` |
 | L'écran de conversation, commun aux deux genres | `components/Conversation.tsx`, extrait de `ChatScreen.tsx` |
+| Un seul bouton ＋, en bas à droite par-dessus la liste : un contact par son numéro, ou un groupe (demande de l'utilisateur) | `ConversationListScreen.tsx`, `Sheet.tsx` (`useAfterSheet`) |
+| Recherche dans toutes les conversations, à la place de « Ajouter par numéro » au-dessus de la liste. Un résultat ouvre la conversation sur le message, « Retour » ramène aux résultats | `searchAll.ts`, `components/SearchEverywhere.tsx`, `Conversation.tsx` (`openAt`), `App.tsx` (`picked`) |
 
 ## Bugs corrigés — audit crypto (12/06/2026) et suites
 
