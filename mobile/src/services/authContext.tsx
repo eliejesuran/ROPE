@@ -5,23 +5,14 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { AppState, Platform } from 'react-native';
 import { api } from './api';
 import {
-  getOrCreateDeviceKeypair,
   getOrCreateSignedPreKey,
   generateOneTimePreKeys,
-  wipeAllCryptoState,
 } from './crypto';
-import { wipeMessageStore } from './messageStore';
+import { forgetPreviousInstall, logIn } from './login';
 import { outbox } from './outbox';
 import { connectSocket, disconnectSocket, onAuthRejected } from './socket';
 import { clearBadge } from './conversationCache';
 import { renewKeys, upkeep, upkeepDone } from './upkeep';
-
-// Same normalisation as the backend so the owner check survives formatting
-// differences ("+32 475..." vs "+32475...").
-function normalisePhone(phone: string): string {
-  const stripped = phone.replace(/[\s\-.()]/g, '');
-  return stripped.startsWith('00') ? `+${stripped.slice(2)}` : stripped;
-}
 
 interface User {
   id: string;
@@ -38,6 +29,8 @@ interface AuthContextType {
   /** Nom vu par les contacts ; null l'efface. */
   updateDisplayName: (name: string | null) => Promise<void>;
 }
+
+const LOGOUT_WAIT_MS = 3000;
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
@@ -79,6 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // hors ligne, l'app s'ouvre sur ce que le téléphone sait déjà
     (async () => {
       try {
+        await forgetPreviousInstall();
         const token = await SecureStore.getItemAsync('auth_token');
         const userData = await SecureStore.getItemAsync('user_data');
 
@@ -151,25 +145,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const verifyOtp = async (phone: string, code: string) => {
-    // A DIFFERENT account logging in on this device must never inherit the
-    // previous owner's crypto state: stale identity keys / ratchet states for
-    // shared conversation ids would desync sessions and leak local history.
-    const me    = normalisePhone(phone);
-    const owner = await SecureStore.getItemAsync('state_owner_phone');
-    if (owner !== null && owner !== me) {
-      console.log('[Auth] Different account on this device — wiping local crypto state');
-      await wipeAllCryptoState();
-      await wipeMessageStore();
-    }
-
-    const { publicKey } = await getOrCreateDeviceKeypair();
-    const result = await api.auth.verifyOtp(phone, code, publicKey);
-
-    await SecureStore.setItemAsync('state_owner_phone', me);
-    await SecureStore.setItemAsync('auth_token', result.token);
-    await SecureStore.setItemAsync('user_data', JSON.stringify(result.user));
+    const { user: loggedIn, publicKey } = await logIn(phone, code);
     upkeepDone();
-    setUser(result.user);
+    setUser(loggedIn);
 
     connectSocket().catch((err) => {
       console.warn('[Auth] Socket connect failed after login:', err.message);
@@ -177,7 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Upload key bundle then check rotation + push in background
     uploadKeyBundle(publicKey)
-      .then(() => renewKeys(result.user.id))
+      .then(() => renewKeys(loggedIn.id))
       .catch((err) => console.warn('[Auth] Key bundle upload failed:', err.message));
 
     registerPushToken({ ask: true });
@@ -190,6 +168,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       api.push.unregister(pushToken).catch(() => {});
       await SecureStore.deleteItemAsync('push_token');
     }
+    // Avant d'oublier le jeton, qui sert à le demander. Sans réseau, on n'attend pas
+    await Promise.race([
+      api.auth.logout().catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, LOGOUT_WAIT_MS)),
+    ]);
     await SecureStore.deleteItemAsync('auth_token');
     await SecureStore.deleteItemAsync('user_data');
     clearBadge();

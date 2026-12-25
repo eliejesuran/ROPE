@@ -7,6 +7,7 @@ import { getPrefs, setPrefs } from './src/services/prefs';
 import { useTheme } from './src/services/theme';
 import { getContactBook, type ContactBook } from './src/services/contactBook';
 import { findConversation } from './src/services/conversationCache';
+import { sweepClearFiles } from './src/services/mediaFiles';
 import AuthScreen from './src/screens/AuthScreen';
 import ConversationListScreen from './src/screens/ConversationListScreen';
 import ChatScreen from './src/screens/ChatScreen';
@@ -87,6 +88,9 @@ function ThemedStatusBar() {
   const { dark, bg } = useTheme();
   return <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} backgroundColor={bg} />;
 }
+
+// Copies lisibles laissées par une fermeture au milieu d'un envoi ou d'une écoute
+sweepClearFiles();
 
 export default function App() {
   return (

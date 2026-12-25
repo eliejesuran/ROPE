@@ -28,6 +28,12 @@ export async function makeDirectoryAsync(_uri: string, _opts?: { intermediates?:
   // Répertoires implicites — les chemins complets servent de clés.
 }
 
+/** Noms des fichiers et des dossiers, sans chemin, comme le vrai module. */
+export async function readDirectoryAsync(uri: string): Promise<string[]> {
+  const inside = [...disk.keys()].filter(k => k.startsWith(uri)).map(k => k.slice(uri.length).split('/')[0]);
+  return [...new Set(inside)];
+}
+
 export async function deleteAsync(uri: string, opts: { idempotent?: boolean } = {}): Promise<void> {
   if (uri.endsWith('/')) {                     // suppression récursive d'un dossier
     for (const key of [...disk.keys()]) if (key.startsWith(uri)) disk.delete(key);
@@ -35,6 +41,40 @@ export async function deleteAsync(uri: string, opts: { idempotent?: boolean } = 
   }
   if (!disk.has(uri) && !opts.idempotent) throw new Error(`File does not exist: ${uri}`);
   disk.delete(uri);
+}
+
+export async function moveAsync({ from, to }: { from: string; to: string }): Promise<void> {
+  const content = disk.get(from);
+  if (content === undefined) throw new Error(`File does not exist: ${from}`);
+  disk.set(to, content);
+  disk.delete(from);
+}
+
+// ── Transferts : vraies requêtes HTTP (live.test.ts, devBot.test.ts) ────────
+export enum FileSystemSessionType { BACKGROUND = 0, FOREGROUND = 1 }
+export enum FileSystemUploadType { BINARY_CONTENT = 0, MULTIPART = 1 }
+
+export function createUploadTask(url: string, fileUri: string, options: any) {
+  return {
+    async uploadAsync() {
+      const body = Buffer.from(disk.get(fileUri)!.slice('b64:'.length), 'base64');
+      const res = await fetch(url, { method: options.httpMethod, headers: options.headers, body });
+      return { status: res.status, body: await res.text() };
+    },
+    async cancelAsync() {},
+  };
+}
+
+export function createDownloadResumable(url: string, fileUri: string, options: any) {
+  return {
+    async downloadAsync() {
+      const res = await fetch(url, { headers: options.headers });
+      // Comme le vrai module : le corps est écrit même si c'est une erreur
+      disk.set(fileUri, `b64:${Buffer.from(await res.arrayBuffer()).toString('base64')}`);
+      return { status: res.status, uri: fileUri };
+    },
+    async cancelAsync() {},
+  };
 }
 
 // ── Helpers de test ─────────────────────────────────────────────────────────

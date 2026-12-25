@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
   KeyboardAvoidingView, Platform, Alert,
-  ActivityIndicator, AppState, Keyboard, ScrollView,
+  ActivityIndicator, AppState, Image, Keyboard, Linking, ScrollView,
   type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,11 +26,22 @@ import { refreshConversations } from '../services/conversationCache';
 import { contactLabel, originalName } from '../services/contact';
 import { getContactBook, setNickname, type ContactBook } from '../services/contactBook';
 import { createEchoGuard } from '../services/composer';
+import {
+  decodeContent, encodeContent, quoteOf, summary, type Content, type MediaRef, type Quote,
+} from '../services/content';
+import { fetchAllMedia } from '../services/media';
+import { forgetFile, sealFile } from '../services/mediaFiles';
+import { PHOTOS_MAX, pickPhotos, preparePhoto, type ReadyPhoto } from '../services/photos';
+import { askMicrophone, voicePlayer } from '../services/voice';
 import { dayLabel, startsNewDay } from '../services/dates';
 import { makeStyles, useTheme, TOUCH, TOUCH_PRIMARY, INPUT_RESET } from '../services/theme';
 import { Sheet, SheetAction } from '../components/Sheet';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { MessageSearch } from '../components/MessageSearch';
+import { PhotoBubble, PhotoViewer } from '../components/Photo';
+import { QuoteView } from '../components/QuoteView';
+import { VoiceBubble } from '../components/VoiceBubble';
+import { VoiceRecorder } from '../components/VoiceRecorder';
 import { useKeyboardOpen } from '../components/useKeyboardOpen';
 import { onNewMessage, offNewMessage, onReconnect, offReconnect, getSocket } from '../services/socket';
 
@@ -57,6 +68,9 @@ interface Message {
   error?: boolean;
   outgoing?: Outgoing;         // pas encore confirmé par le serveur (outbox.ts)
 }
+
+/** Message affiché : `content` est absent s'il n'a pas pu être déchiffré. */
+type Row = Message & { content?: Content };
 
 /** Un message garde sa place à l'écran quand le serveur lui donne son identifiant. */
 const rowKey = (m: Message) => m.client_id ?? m.id;
@@ -117,7 +131,12 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // Une seule feuille dont le contenu change : iOS n'enchaîne pas bien deux Modal
   const [sheet, setSheet] = useState<'menu' | 'report' | 'rename' | 'message'>('menu');
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [selected, setSelected] = useState('');        // texte du message touché longuement
+  const [selected, setSelected] = useState<Row | null>(null);   // message touché longuement
+  const [replyTo, setReplyTo] = useState<Quote | null>(null);
+  const [photos, setPhotos] = useState<ReadyPhoto[]>([]);       // choisies, pas encore envoyées
+  const [preparing, setPreparing] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [viewing, setViewing] = useState<Extract<Content, { kind: 'photo' }> | null>(null);
   const [searching, setSearching] = useState(false);
   const [found, setFound] = useState<string | null>(null);   // résultat de recherche, encadré
   const [nickname, setNicknameInput] = useState('');
@@ -137,9 +156,15 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // Contenu du champ, à jour tout de suite : l'état React, lui, ne l'est qu'au
   // rendu suivant, et un double appui enverrait deux fois le même texte
   const draft = useRef('');
+  const photosRef = useRef<ReadyPhoto[]>([]);
+  const choosePhotos = (next: ReadyPhoto[]) => { photosRef.current = next; setPhotos(next); };
 
   useEffect(() => {
     if (!initialBook) getContactBook().then(setBook);
+    return () => {
+      voicePlayer.stop();
+      for (const p of photosRef.current) forgetFile(p.uri);
+    };
   }, []);
 
   // Resolve one message to plaintext.
@@ -238,6 +263,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       }
       await rememberMeta(convId, raw);
       showMessages(decrypted);
+      getHistory(convId).then(all => fetchAllMedia(convId, all)).catch(() => {});
       if (countStale.current) refreshCount();
     } catch (err: any) {
       console.warn('Failed to load messages', err.message);
@@ -398,6 +424,10 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     outbox.pending(convId).then(p => { if (mounted) setPending(p); });
     const unsubscribe = outbox.subscribe(convId, ({ pending, sent }) => {
       setPending(pending);
+      // Identité changée, découverte par la file pendant que l'écran est ouvert
+      if (pending.some(p => p.refused)) {
+        hasIdentityAlert(convId).then(on => { if (mounted && on) setIdentityChanged(true); });
+      }
       if (!sent) return;
       setMessages(prev => upsertMessage(prev, {
         id: sent.result.id, client_id: sent.id, sender_id: sent.senderId, ciphertext: '', iv: '',
@@ -503,19 +533,106 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
   // suite, ou au retour du réseau (outbox.ts)
   const handleSend = async () => {
     const typed = draft.current.trim();
-    if (!typed || !canTypeAndSend) return;
+    const chosen = photosRef.current;
+    if ((!typed && chosen.length === 0) || preparing || !canTypeAndSend) return;
     draft.current = '';
     setInput('');
-    const text = await echoGuard.sent(typed);
+    choosePhotos([]);
+    const quote = takeQuote();
+    const text = typed ? await echoGuard.sent(typed) : '';
+    if (chosen.length === 0) {
+      await enqueue({ kind: 'text', text, ...quote });
+      return;
+    }
+    // Un message par photo ; le texte tapé accompagne la dernière
+    let failed = 0;
+    for (const [i, photo] of chosen.entries()) {
+      const caption = i === chosen.length - 1 ? text : '';
+      const reply = i === 0 ? quote : undefined;
+      const { uri, width, height } = photo;
+      const media = await seal(uri);
+      if (media) {
+        await enqueue({ kind: 'photo', text: caption, media, width, height, ...reply }, media);
+        continue;
+      }
+      failed++;
+      if (caption) await enqueue({ kind: 'text', text: caption, ...reply });
+    }
+    if (failed) Alert.alert('Photo non envoyée', 'Réessayez avec cette photo dans un instant.');
+  };
+
+  const enqueue = async (content: Content, media?: MediaRef) => {
     atBottom.current = true;
     try {
       await outbox.add({
-        convId, contactId, text, expiresIn: TTL_OPTIONS[ttlIndex].value,
+        convId, contactId, text: encodeContent(content), mediaId: media?.id,
+        expiresIn: TTL_OPTIONS[ttlIndex].value,
       });
     } catch (err: any) {
       // Affiché et envoyé, mais pas gardé si l'app se ferme avant
       console.warn('[Outbox] File non enregistrée :', err.message);
     }
+  };
+
+  /** Chiffre un fichier prêt à partir et efface sa copie lisible. */
+  const seal = async (uri: string): Promise<MediaRef | null> => {
+    try {
+      return await sealFile(convId, uri);
+    } catch (err: any) {
+      console.warn('[Média] Chiffrement impossible :', err.message);
+      return null;
+    } finally {
+      forgetFile(uri);
+    }
+  };
+
+  /** La citation en cours, pour un seul message. */
+  const takeQuote = (): { quote?: Quote } => {
+    setReplyTo(null);
+    return replyTo ? { quote: replyTo } : {};
+  };
+
+  const addPhotos = async () => {
+    try {
+      const assets = await pickPhotos(PHOTOS_MAX - photosRef.current.length);
+      if (assets.length === 0) return;
+      setPreparing(true);
+      for (const asset of assets) choosePhotos([...photosRef.current, await preparePhoto(asset)]);
+    } catch (err: any) {
+      console.warn('[Photo] Sélection impossible :', err.message);
+      Alert.alert('Photo illisible', 'Choisissez une autre photo.');
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const dropPhoto = (photo: ReadyPhoto) => {
+    choosePhotos(photosRef.current.filter(p => p !== photo));
+    forgetFile(photo.uri);
+  };
+
+  const startRecording = async () => {
+    if (await askMicrophone().catch(() => false)) {
+      Keyboard.dismiss();
+      setRecording(true);
+      return;
+    }
+    Alert.alert(
+      'Micro désactivé',
+      'Pour envoyer un message vocal, autorisez le micro pour ROPE dans les réglages du téléphone.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        { text: 'Ouvrir les réglages', onPress: () => { Linking.openSettings(); } },
+      ],
+    );
+  };
+
+  const sendVoice = async ({ uri, seconds, levels }: { uri: string; seconds: number; levels: number[] }) => {
+    setRecording(false);
+    const quote = takeQuote();
+    const media = await seal(uri);
+    if (media) await enqueue({ kind: 'voice', text: '', media, seconds, levels, ...quote }, media);
+    else Alert.alert('Message vocal non envoyé', 'Réessayez dans un instant.');
   };
 
   const showOutgoing = (item: Outgoing) => {
@@ -532,13 +649,16 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
 
   // Un message éphémère quitte l'écran à l'expiration, sans attendre la réouverture
   // Les messages en attente suivent, à la fin
-  const rows = useMemo<Message[]>(() => [
+  const rows = useMemo<Row[]>(() => [
     ...messages.filter(m => !m.expires_at || new Date(m.expires_at).getTime() > Date.now()),
     ...pending.map(p => ({
       id: p.id, client_id: p.id, sender_id: p.senderId, ciphertext: '', iv: '',
       sent_at: p.createdAt, plaintext: p.text, outgoing: p,
     })),
-  ], [messages, pending, tick]);
+  ].map((m: Message) => ({
+    ...m, content: m.error || m.plaintext === undefined ? undefined : decodeContent(m.plaintext),
+  })), [messages, pending, tick]);
+  const rowById = useMemo(() => new Map(rows.map(r => [r.id, r])), [rows]);
 
   // La vue native, et pas FlatList.scrollToEnd : celle-ci vise la fin d'après
   // ses propres mesures, en retard quand le clavier s'ouvre ou qu'une bulle
@@ -565,20 +685,33 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     atBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
   };
 
-  // ── Copie et recherche ────────────────────────────────────────────────────
-  const openMessageMenu = (text: string) => {
-    setSelected(text);
+  // ── Réponse, copie et recherche ───────────────────────────────────────────
+  const openMessageMenu = (row: Row) => {
+    setSelected(row);
     setSheet('message');
     setSheetOpen(true);
   };
 
+  const nameOf = (senderId: string) => (senderId === user?.id ? 'Vous' : contactLabel(conversation, book));
+
+  const replyToSelected = () => {
+    setSheetOpen(false);
+    if (selected?.content) setReplyTo(quoteOf(selected, selected.content));
+  };
+
   const copySelected = () => {
     setSheetOpen(false);
-    Clipboard.setStringAsync(selected)
+    Clipboard.setStringAsync(selected?.content?.text ?? '')
       .catch(() => Alert.alert('Copie impossible', 'Réessayez dans un instant.'));
   };
 
   const closeSearch = useCallback(() => setSearching(false), []);
+
+  // Une photo ou un vocal se retrouve par « photo » ou « vocal »
+  const searchable = useMemo(
+    () => (searching ? rows.map(r => ({ ...r, plaintext: r.content && summary(r.content) })) : []),
+    [searching, rows],
+  );
 
   const showFound = (item: Message) => {
     Keyboard.dismiss();
@@ -592,18 +725,65 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
     if (index >= 0) flatListRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
   };
 
-  const renderMessage = ({ item, index }: { item: Message; index: number }) => {
+  const renderQuote = (quote: Quote, trusted: boolean, onLongPress?: () => void) => {
+    // L'original d'abord : l'extrait n'est que ce que l'expéditeur en a recopié.
+    // Sans lui, un contact pourrait nous prêter des mots : on le signale
+    const original = rowById.get(quote.id);
+    return (
+      <QuoteView
+        author={original || trusted ? nameOf(original?.sender_id ?? quote.from) : `${nameOf(quote.from)} (non vérifié)`}
+        text={original?.content ? summary(original.content) : quote.text}
+        onPress={original && (() => showFound(original))}
+        onLongPress={onLongPress}
+      />
+    );
+  };
+
+  const renderMessage = ({ item, index }: { item: Row; index: number }) => {
     const isMine = item.sender_id === user?.id;
     const expiryLabel = item.expires_at ? formatExpiry(item.expires_at) : null;
-    const { outgoing } = item;
+    const { content, outgoing } = item;
+    const readable = content && content.kind !== 'unknown';
+    // Pas encore chez le contact : il n'aurait rien à quoi rattacher la réponse
+    const canReply = readable && !outgoing && !contactDeleted;
+    const onLongPress = canReply || (readable && content.text) ? () => openMessageMenu(item) : undefined;
     const bubble = (
       <View style={[
         styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs,
         rowKey(item) === found && styles.bubbleFound,
       ]}>
-        <Text style={[styles.bubbleText, item.error && styles.bubbleError]}>
-          {item.plaintext ?? '…'}
-        </Text>
+        {content && 'quote' in content && content.quote && renderQuote(content.quote, isMine, onLongPress)}
+        {content?.kind === 'photo' && (
+          <PhotoBubble
+            convId={convId}
+            media={content.media}
+            width={content.width}
+            height={content.height}
+            caption={content.text}
+            onOpen={() => setViewing(content)}
+            onLongPress={onLongPress}
+          />
+        )}
+        {content?.kind === 'voice' && (
+          <VoiceBubble
+            convId={convId}
+            media={content.media}
+            seconds={content.seconds}
+            levels={content.levels}
+            onLongPress={onLongPress}
+          />
+        )}
+        {content?.kind === 'unknown' && (
+          <Text style={[styles.bubbleText, styles.bubbleNote]}>
+            Ce message demande une version plus récente de ROPE.
+          </Text>
+        )}
+        {!content && (
+          <Text style={[styles.bubbleText, item.error && styles.bubbleError]}>{item.plaintext ?? '…'}</Text>
+        )}
+        {!!content?.text && (
+          <Text style={[styles.bubbleText, content.kind === 'photo' && styles.caption]}>{content.text}</Text>
+        )}
         <View style={styles.bubbleMeta}>
           {outgoing?.refused && <Text style={styles.bubbleRefused}>⚠️ Non envoyé</Text>}
           {outgoing && !outgoing.refused && (
@@ -618,7 +798,6 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         </View>
       </View>
     );
-    const readable = item.error ? undefined : item.plaintext;
     return (
       <>
         {startsNewDay(item.sent_at, rows[index - 1]?.sent_at) && (
@@ -627,8 +806,9 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         <TouchableOpacity
           activeOpacity={0.7}
           onPress={outgoing ? () => showOutgoing(outgoing) : Keyboard.dismiss}
-          onLongPress={readable ? () => openMessageMenu(readable) : undefined}
-          accessibilityHint={readable ? 'Appui long pour copier' : undefined}
+          onLongPress={onLongPress}
+          accessible={!content || content.kind === 'text' || content.kind === 'unknown'}
+          accessibilityHint={onLongPress ? 'Appui long pour répondre ou copier' : undefined}
         >
           {bubble}
         </TouchableOpacity>
@@ -665,13 +845,15 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
       onStartReachedThreshold={0.1}
       maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
     />
-  ), [rows, found, loadOlder, styles, user]);
+  ), [rows, found, loadOlder, styles, user, book]);
 
   const isEstablished = keyStatus === 'ready';
   // Sans réseau, on écrit quand même : le message attend dans la file d'envoi
   const waitingForContact = isEstablished && !drReady;
   const canTypeAndSend = keyStatus !== 'error' && !waitingForContact && !blocked;
   const ttl = TTL_OPTIONS[ttlIndex];
+  const nothingToSend = !input.trim() && photos.length === 0 && !preparing;
+  const hasNickname = !!book?.nicknames[contactId];
 
   return (
     <KeyboardAvoidingView
@@ -698,7 +880,7 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
               : keyStatus === 'error'      ? '⚠️ Chiffrement non établi'
               : keyStatus === 'offline'    ? '⏳ En attente de connexion…'
               : !drReady                   ? '⏳ En attente du premier message…'
-              :                             '🔒 Chiffré de bout en bout (Double Ratchet)'}
+              :                             '🔒 Chiffré de bout en bout'}
           </Text>
         </View>
         {!contactDeleted && keyStatus === 'establishing' && (
@@ -767,10 +949,56 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         ? <ActivityIndicator style={{ flex: 1 }} color={theme.accent} />
         : messageList}
 
+      {/* Réponse en cours, photos choisies */}
+      {!contactDeleted && (replyTo || photos.length > 0 || preparing) && (
+        <View style={styles.compose}>
+          {replyTo && (
+            <QuoteView author={nameOf(replyTo.from)} text={replyTo.text} onRemove={() => setReplyTo(null)} />
+          )}
+          {(photos.length > 0 || preparing) && (
+            <ScrollView
+              horizontal
+              contentContainerStyle={styles.tray}
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+            >
+              {photos.map((p, i) => (
+                <View key={p.uri}>
+                  <Image source={{ uri: p.uri }} style={styles.thumb} accessibilityLabel={`Photo ${i + 1} à envoyer`} />
+                  <TouchableOpacity
+                    style={styles.dropBtn}
+                    onPress={() => dropPhoto(p)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retirer la photo ${i + 1}`}
+                  >
+                    <Text style={styles.dropText} maxFontSizeMultiplier={1.2}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {preparing && <View style={styles.thumb}><ActivityIndicator color={theme.accent} /></View>}
+            </ScrollView>
+          )}
+        </View>
+      )}
+
       {/* Input */}
       {!contactDeleted && <View
-        style={[styles.inputBar, { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 8) }]}
+        style={[
+          styles.inputBar,
+          (replyTo || photos.length > 0 || preparing) && styles.inputBarJoined,
+          { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 8) },
+        ]}
       >
+        {recording ? <VoiceRecorder onSend={sendVoice} onClose={() => setRecording(false)} /> : <>
+        <TouchableOpacity
+          style={styles.toolBtn}
+          onPress={addPhotos}
+          disabled={!canTypeAndSend || preparing || photos.length >= PHOTOS_MAX}
+          accessibilityRole="button"
+          accessibilityLabel="Joindre des photos"
+        >
+          <Text style={[styles.toolText, !canTypeAndSend && styles.sendBtnDisabled]} maxFontSizeMultiplier={1.3}>📷</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={styles.ttlBtn}
           accessibilityRole="button"
@@ -799,15 +1027,28 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           onSubmitEditing={handleSend}
           blurOnSubmit={false}
         />
-        <TouchableOpacity
-          style={[styles.sendBtn, (!canTypeAndSend || !input.trim()) && styles.sendBtnDisabled]}
-          onPress={handleSend}
-          disabled={!canTypeAndSend || !input.trim()}
-          accessibilityRole="button"
-          accessibilityLabel="Envoyer"
-        >
-          <Text style={styles.sendBtnText}>↑</Text>
-        </TouchableOpacity>
+        {nothingToSend ? (
+          <TouchableOpacity
+            style={[styles.toolBtn, !canTypeAndSend && styles.sendBtnDisabled]}
+            onPress={startRecording}
+            disabled={!canTypeAndSend}
+            accessibilityRole="button"
+            accessibilityLabel="Enregistrer un message vocal"
+          >
+            <Text style={styles.toolText} maxFontSizeMultiplier={1.3}>🎤</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={[styles.sendBtn, (!canTypeAndSend || preparing) && styles.sendBtnDisabled]}
+            onPress={handleSend}
+            disabled={!canTypeAndSend || preparing}
+            accessibilityRole="button"
+            accessibilityLabel="Envoyer"
+          >
+            <Text style={styles.sendBtnText}>↑</Text>
+          </TouchableOpacity>
+        )}
+        </>}
       </View>}
 
       <Sheet
@@ -825,7 +1066,12 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
           : `Numéro se terminant par ${conversation.phone_last4}`}
         onClose={() => setSheetOpen(false)}
       >
-        {sheet === 'message' && <SheetAction label="Copier" onPress={copySelected} />}
+        {sheet === 'message' && !selected?.outgoing && !contactDeleted && (
+          <SheetAction label="Répondre" onPress={replyToSelected} />
+        )}
+        {sheet === 'message' && !!selected?.content?.text && (
+          <SheetAction label="Copier le texte" onPress={copySelected} />
+        )}
 
         {sheet === 'menu' && (
           <SheetAction
@@ -835,6 +1081,12 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
         )}
         {sheet === 'menu' && !contactDeleted && (
           <SheetAction label="Modifier le nom" onPress={openRename} />
+        )}
+        {sheet === 'menu' && !contactDeleted && hasNickname && (
+          <SheetAction
+            label={`Rétablir le nom d'origine : ${originalName(conversation, book)}`}
+            onPress={() => saveNickname('')}
+          />
         )}
         {sheet === 'menu' && <SheetAction label="Signaler" onPress={() => setSheet('report')} />}
         {sheet === 'menu' && (contactDeleted
@@ -880,10 +1132,19 @@ export default function ChatScreen({ conversation, initialBook, onBack }: Props)
 
       {searching && (
         <MessageSearch
-          messages={rows}
-          authorOf={m => (m.sender_id === user?.id ? 'Vous' : contactLabel(conversation, book))}
+          messages={searchable}
+          authorOf={m => nameOf(m.sender_id)}
           onPick={showFound}
           onClose={closeSearch}
+        />
+      )}
+
+      {viewing && (
+        <PhotoViewer
+          convId={convId}
+          media={viewing.media}
+          caption={viewing.text}
+          onClose={() => setViewing(null)}
         />
       )}
     </KeyboardAvoidingView>
@@ -912,8 +1173,8 @@ const useStyles = makeStyles(t => ({
   statusText: { color: t.textSoft, fontSize: 13, textAlign: 'center', lineHeight: 18 },
   messageList: { padding: 16, paddingBottom: 8 },
   bubble: { maxWidth: '78%', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 8 },
-  bubbleMine: { alignSelf: 'flex-start', backgroundColor: t.bubbleMine, borderBottomLeftRadius: 4 },
-  bubbleTheirs: { alignSelf: 'flex-end', backgroundColor: t.bubbleTheirs, borderBottomRightRadius: 4 },
+  bubbleMine: { alignSelf: 'flex-end', backgroundColor: t.bubbleMine, borderBottomRightRadius: 4 },
+  bubbleTheirs: { alignSelf: 'flex-start', backgroundColor: t.bubbleTheirs, borderBottomLeftRadius: 4 },
   bubbleFound: { outlineWidth: 2, outlineColor: t.accent },
   day: {
     color: t.textSoft, fontSize: 13, fontWeight: '600', textAlign: 'center',
@@ -921,6 +1182,8 @@ const useStyles = makeStyles(t => ({
   },
   bubbleText: { color: t.text, fontSize: 16, lineHeight: 22 },
   bubbleError: { color: t.danger, fontStyle: 'italic' },
+  bubbleNote: { color: t.textSoft, fontStyle: 'italic' },
+  caption: { marginTop: 6 },
   bubbleMeta: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 3 },
   bubbleRefused: { color: t.danger, fontSize: 12, fontWeight: '600' },
   bubbleTime: { color: t.textSoft, fontSize: 11 },
@@ -930,6 +1193,23 @@ const useStyles = makeStyles(t => ({
     paddingHorizontal: 12, paddingTop: 8,
     borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.bg,
   },
+  inputBarJoined: { borderTopWidth: 0 },
+  compose: { borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.bg },
+  tray: { gap: 8, paddingHorizontal: 12, paddingTop: 8 },
+  thumb: {
+    width: 84, height: 84, borderRadius: 10, backgroundColor: t.surface,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  dropBtn: {
+    position: 'absolute', top: 0, right: 0, width: TOUCH, height: TOUCH,
+    alignItems: 'flex-end', padding: 4,
+  },
+  dropText: {
+    width: 24, height: 24, borderRadius: 12, overflow: 'hidden', textAlign: 'center', lineHeight: 24,
+    color: t.onAccent, backgroundColor: t.accentFill, fontSize: 13, fontWeight: '700',
+  },
+  toolBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  toolText: { fontSize: 24 },
   textInput: {
     flex: 1, minHeight: TOUCH, maxHeight: 132, backgroundColor: t.surface,
     borderRadius: TOUCH / 2, borderWidth: 1, borderColor: t.border,

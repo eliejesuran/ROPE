@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity,
-  RefreshControl, TextInput, Alert, AppState, ActivityIndicator,
+  RefreshControl, TextInput, Alert, AppState, ActivityIndicator, useWindowDimensions,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -49,6 +49,9 @@ const SORTS: Array<{ value: Prefs['sort']; label: string }> = [
   { value: 'closest', label: '★ Proches' },
 ];
 
+/** Hauteur de la barre « Ajouter par numéro », avant sa mesure exacte. */
+const ADD_BAR = TOUCH + 25;
+
 interface Props {
   onOpenConversation: (conv: Conversation, book: ContactBook | null) => void;
   onOpenProfile: () => void;
@@ -68,6 +71,13 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
   const [scores, setScores] = useState<Record<string, number>>({});   // conversation_id → score
   const [sort, setSort] = useState<Prefs['sort']>('recent');
   const catchUpRef = useRef<CatchUp | null>(null);
+  const window = useWindowDimensions();
+  const listRef = useRef<FlatList>(null);
+  const [listHeight, setListHeight] = useState(0);
+  const [addBar, setAddBar] = useState(ADD_BAR);
+  // « Ajouter par numéro » attend au-dessus de la liste : tirer un peu le
+  // découvre, tirer plus met à jour. Sans conversation, il reste affiché.
+  const hiding = conversations.length > 0;
 
   const loadConversations = useCallback(async () => {
     try {
@@ -254,55 +264,64 @@ export default function ConversationListScreen({ onOpenConversation, onOpenProfi
         </TouchableOpacity>
       </View>
 
-      {/* Add contact by phone */}
       <OfflineBanner text="Pas de connexion. Vos conversations se mettront à jour à son retour." />
 
-      <View style={styles.searchBar}>
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Ajouter par numéro"
-          placeholderTextColor={theme.textFaint}
-          keyboardType="phone-pad"
-          value={searchPhone}
-          onChangeText={setSearchPhone}
-          onSubmitEditing={handleSearch}
-          accessibilityLabel="Numéro du contact à ajouter"
-        />
-        <TouchableOpacity
-          style={[styles.searchBtn, searching && styles.disabled]}
-          onPress={handleSearch}
-          disabled={searching}
-          accessibilityRole="button"
-          accessibilityLabel="Ajouter"
-        >
-          {searching
-            ? <ActivityIndicator color={theme.onAccent} size="small" />
-            : <Text style={styles.searchBtnText}>+</Text>}
-        </TouchableOpacity>
-      </View>
-
-      {conversations.length > 1 && (
-        <View style={styles.sortBar}>
-          {SORTS.map(o => (
-            <TouchableOpacity
-              key={o.value}
-              style={[styles.sortBtn, sort === o.value && styles.sortBtnOn]}
-              onPress={() => changeSort(o.value)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: sort === o.value }}
-            >
-              <Text style={[styles.sortText, sort === o.value && styles.sortTextOn]}>{o.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-
       <FlatList
+        key={hiding ? 'liste' : 'vide'}
+        ref={listRef}
         data={sorted}
         extraData={[stars, book, theme]}
         keyExtractor={(item) => item.conversation_id}
         renderItem={renderItem}
         keyboardShouldPersistTaps="handled"
+        contentOffset={{ x: 0, y: hiding ? ADD_BAR : 0 }}
+        contentContainerStyle={hiding && { minHeight: (listHeight || window.height) + addBar }}
+        onLayout={e => setListHeight(e.nativeEvent.layout.height)}
+        snapToOffsets={hiding ? [0, addBar] : undefined}
+        snapToStart={false}
+        snapToEnd={false}
+        ListHeaderComponent={
+          <View>
+            <View style={styles.searchBar} onLayout={e => setAddBar(e.nativeEvent.layout.height)}>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Ajouter par numéro"
+                placeholderTextColor={theme.textFaint}
+                keyboardType="phone-pad"
+                value={searchPhone}
+                onChangeText={setSearchPhone}
+                onSubmitEditing={handleSearch}
+                accessibilityLabel="Numéro du contact à ajouter"
+              />
+              <TouchableOpacity
+                style={[styles.searchBtn, searching && styles.disabled]}
+                onPress={handleSearch}
+                disabled={searching}
+                accessibilityRole="button"
+                accessibilityLabel="Ajouter"
+              >
+                {searching
+                  ? <ActivityIndicator color={theme.onAccent} size="small" />
+                  : <Text style={styles.searchBtnText}>+</Text>}
+              </TouchableOpacity>
+            </View>
+            {conversations.length > 1 && (
+              <View style={styles.sortBar}>
+                {SORTS.map(o => (
+                  <TouchableOpacity
+                    key={o.value}
+                    style={[styles.sortBtn, sort === o.value && styles.sortBtnOn]}
+                    onPress={() => changeSort(o.value)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: sort === o.value }}
+                  >
+                    <Text style={[styles.sortText, sort === o.value && styles.sortTextOn]}>{o.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+          </View>
+        }
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={theme.accent} />
         }

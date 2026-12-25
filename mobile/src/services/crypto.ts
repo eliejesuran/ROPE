@@ -59,17 +59,27 @@ export async function getOrCreateDeviceKeypair(): Promise<{ publicKey: string }>
   const existingPub = await SecureStore.getItemAsync('ik_pub');
   if (existingPub) return { publicKey: existingPub };
 
+  const identity = await prepareIdentity();
+  await identity.save();
+  return { publicKey: identity.publicKey };
+}
+
+/** Identité neuve, encore seulement en mémoire : `save` la range à la place de l'actuelle. */
+export async function prepareIdentity(): Promise<{ publicKey: string; save(): Promise<void> }> {
   const ikPriv  = await randomX25519PrivKey();
   const ikPub   = x25519.getPublicKey(ikPriv);
   const sigPriv = await randomEd25519PrivKey();
   const sigPub  = ed25519.getPublicKey(sigPriv);
 
-  await SecureStore.setItemAsync('ik_priv',          uint8ArrayToBase64(ikPriv));
-  await SecureStore.setItemAsync('ik_pub',           uint8ArrayToBase64(ikPub));
-  await SecureStore.setItemAsync('ik_signing_priv',  uint8ArrayToBase64(sigPriv));
-  await SecureStore.setItemAsync('ik_signing_pub',   uint8ArrayToBase64(sigPub));
-
-  return { publicKey: uint8ArrayToBase64(ikPub) };
+  return {
+    publicKey: uint8ArrayToBase64(ikPub),
+    save: async () => {
+      await SecureStore.setItemAsync('ik_priv',          uint8ArrayToBase64(ikPriv));
+      await SecureStore.setItemAsync('ik_pub',           uint8ArrayToBase64(ikPub));
+      await SecureStore.setItemAsync('ik_signing_priv',  uint8ArrayToBase64(sigPriv));
+      await SecureStore.setItemAsync('ik_signing_pub',   uint8ArrayToBase64(sigPub));
+    },
+  };
 }
 
 /**
@@ -258,7 +268,7 @@ export async function prepareX3DHInitiator(
     opkId: theirBundle.opk?.id ?? null,
     spkId: theirBundle.spkId,
     commit: async () => {
-      await storeConversationKey(conversationId, uint8ArrayToBase64(sk));
+      await storeSessionMark(conversationId, sk);
       // Pin the peer's identity key — a future mismatch means reinstall/new
       // device, and the session must be re-established (reset protocol)
       await setKnownPeerIk(conversationId, theirBundle.ikPub);
@@ -341,7 +351,7 @@ export async function x3dhResponder(
   }
 
   const sk = hkdf(sha256, concatU8(...parts), undefined, 'ROPE_X3DH_v1', KEY_SIZE);
-  await storeConversationKey(conversationId, uint8ArrayToBase64(sk));
+  await storeSessionMark(conversationId, sk);
   // Pin the peer's identity key (reset-protocol anchor)
   await setKnownPeerIk(conversationId, initData.ikPub);
 
@@ -394,6 +404,9 @@ interface DRState {
 }
 
 const MAX_SKIP = 50; // max cached skipped message keys per chain
+// Toutes chaînes confondues : sans borne, un contact qui saute des messages à
+// chaque changement de clé ferait grossir l'état, relu et réécrit à chaque message
+const MAX_SKIPPED_TOTAL = 500;
 
 // Per-conversation mutex — drEncrypt/drDecrypt load-modify-save the ratchet
 // state in SecureStore; two concurrent calls on the same conversation would
@@ -473,6 +486,11 @@ function cacheSkippedKeys(s: DRState, until: number): void {
       s.MK_skipped[`${s.DHr}:${s.Nr}`] = uint8ArrayToBase64(mk);
       s.CKr = uint8ArrayToBase64(newCK);
       s.Nr += 1;
+    }
+    // Les plus anciennes d'abord (ordre d'insertion)
+    const names = Object.keys(s.MK_skipped);
+    for (const name of names.slice(0, Math.max(0, names.length - MAX_SKIPPED_TOTAL))) {
+      delete s.MK_skipped[name];
     }
   }
 }
@@ -684,8 +702,28 @@ export async function storeConversationKey(conversationId: string, key: string):
   await registerConversation(conversationId);
 }
 
+/**
+ * Trace d'une session établie : une empreinte du secret partagé, pas le secret.
+ * Il a fini de servir une fois le Double Ratchet lancé (confidentialité persistante).
+ */
+async function storeSessionMark(conversationId: string, sk: Uint8Array): Promise<void> {
+  const mark = uint8ArrayToBase64(hmac(sha256, sk, 'ROPE_SESSION_MARK_v1'));
+  await SecureStore.setItemAsync(`session_mark_${conversationId}`, mark);
+  await SecureStore.deleteItemAsync(`conv_key_${conversationId}`);
+  await registerConversation(conversationId);
+}
+
+/** Session établie par une version qui gardait le secret : il est remplacé par sa trace. */
+export async function retireSharedSecret(conversationId: string): Promise<void> {
+  const key = await legacyKey(conversationId);
+  if (key && (await hasDRState(conversationId))) await storeSessionMark(conversationId, b64ToU8(key));
+}
+
+const legacyKey = (conversationId: string) => SecureStore.getItemAsync(`conv_key_${conversationId}`);
+
+/** Non nul si une session a été établie. */
 export async function getConversationKey(conversationId: string): Promise<string | null> {
-  return SecureStore.getItemAsync(`conv_key_${conversationId}`);
+  return (await SecureStore.getItemAsync(`session_mark_${conversationId}`)) ?? legacyKey(conversationId);
 }
 
 // ── Peer identity pinning (session reset protocol) ────────────────────────────
@@ -739,6 +777,7 @@ export async function setKnownPeerIk(conversationId: string, ikPub: string): Pro
 export async function wipeConversationCrypto(conversationId: string): Promise<void> {
   await SecureStore.deleteItemAsync(`session_role_${conversationId}`);
   await SecureStore.deleteItemAsync(`conv_key_${conversationId}`);
+  await SecureStore.deleteItemAsync(`session_mark_${conversationId}`);
   await SecureStore.deleteItemAsync(`dr_${conversationId}`);  // legacy location
   await deleteJSON(`dr_${conversationId}`);
   await SecureStore.deleteItemAsync(`peer_ik_${conversationId}`);
@@ -753,6 +792,7 @@ export async function wipeAllCryptoState(): Promise<void> {
   for (const convId of await getRegisteredConversations()) {
     await SecureStore.deleteItemAsync(`session_role_${convId}`);
     await SecureStore.deleteItemAsync(`conv_key_${convId}`);
+    await SecureStore.deleteItemAsync(`session_mark_${convId}`);
     await SecureStore.deleteItemAsync(`dr_${convId}`);  // legacy location
     await deleteJSON(`dr_${convId}`);
     await SecureStore.deleteItemAsync(`peer_ik_${convId}`);
@@ -789,7 +829,7 @@ export async function encryptMessage(
   plaintext: string,
   conversationId: string
 ): Promise<{ ciphertext: string; iv: string }> {
-  const keyBase64 = await getConversationKey(conversationId);
+  const keyBase64 = await legacyKey(conversationId);
   if (!keyBase64) throw new Error('No key found for this conversation');
 
   const ivBytes = await Crypto.getRandomBytesAsync(IV_SIZE);
@@ -812,7 +852,7 @@ export async function decryptMessage(
   iv: string,
   conversationId: string
 ): Promise<string> {
-  const keyBase64 = await getConversationKey(conversationId);
+  const keyBase64 = await legacyKey(conversationId);
   if (!keyBase64) throw new Error('No key found for this conversation');
 
   const payload = b64ToBin(ciphertext);

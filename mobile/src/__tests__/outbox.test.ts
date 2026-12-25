@@ -27,6 +27,10 @@ function world() {
     received: [] as Array<{ clientId: string; text: string; convId: string }>,
     attempts: 0,
     history: {} as Record<string, string>,
+    files: new Set<string>(),            // fichiers sur le serveur
+    uploads: 0,
+    refuseFile: null as ApiError | null,
+    discarded: [] as string[],
     ids: 0,
   };
   const deps: OutboxDeps = {
@@ -38,10 +42,18 @@ function world() {
     sessionId: async () => w.session,
     peerIk: async () => w.peerIk,
     encrypt: async (_c, text) => ({ ciphertext: `${w.session}:${text}`, iv: `iv-${++w.encrypted}`, header: {} }),
+    upload: async item => {
+      w.uploads++;
+      if (!w.online) throw offline();
+      if (w.refuseFile) throw w.refuseFile;
+      w.files.add(item.mediaId!);
+    },
+    discard: item => { if (item.mediaId) w.discarded.push(item.mediaId); },
     send: async (item, p) => {
       w.attempts++;
       if (!w.online) throw offline();
       if (w.refuse) throw w.refuse;
+      if (item.mediaId && !w.files.has(item.mediaId)) throw new ApiError('Fichier à renvoyer', false, 410);
       let i = w.received.findIndex(m => m.clientId === item.id);
       if (i < 0) {
         w.received.push({ clientId: item.id, text: p.ciphertext.split(':')[1], convId: item.convId });
@@ -321,4 +333,98 @@ it('conversation supprimée : ses messages en attente aussi, pas les autres', as
   await write(box, 'deux', 'conv-2');
   await box.removeConversation(CONV);
   expect((JSON.parse(w.disk!) as Outgoing[]).map(i => i.text)).toEqual(['deux']);
+});
+
+describe('photos et messages vocaux', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const sendFile = (box: ReturnType<typeof createOutbox>, text = 'photo') =>
+    box.add({ convId: CONV, contactId: 'user-contact', text, expiresIn: null, mediaId: `m-${text}` });
+
+  it('le fichier part avant le message, une seule fois', async () => {
+    const { w, deps } = world();
+    const box = createOutbox(deps);
+    box.start(ME);
+    await sendFile(box);
+    await flush();
+    expect(w.uploads).toBe(1);
+    expect(w.received.map(m => m.text)).toEqual(['photo']);
+    expect(await box.pending(CONV)).toEqual([]);
+  });
+
+  it('coupure entre les deux : le fichier n\'est pas renvoyé au retour du réseau', async () => {
+    const { w, deps } = world();
+    const box = createOutbox(deps);
+    box.start(ME);
+    w.loseReply = true;
+    await sendFile(box);
+    await flush();
+    w.loseReply = false;
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(w.uploads).toBe(1);
+    expect(w.received).toHaveLength(1);
+    expect(w.encrypted).toBe(1);
+  });
+
+  it('app fermée pendant l\'attente : le fichier et le message partent ensuite, dans l\'ordre', async () => {
+    const { w, deps } = world();
+    w.online = false;
+    const box = createOutbox(deps);
+    box.start(ME);
+    await sendFile(box, 'photo');
+    await write(box, 'après');
+    await flush();
+    w.online = true;
+    const reopened = createOutbox(deps);
+    reopened.start(ME);
+    await flush();
+    expect(w.received.map(m => m.text)).toEqual(['photo', 'après']);
+  });
+
+  it('fichier purgé du serveur entre-temps : renvoyé, sans rechiffrer le message', async () => {
+    const { w, deps } = world();
+    const box = createOutbox(deps);
+    box.start(ME);
+    const { upload } = deps;
+    deps.upload = async item => { await upload(item); if (w.uploads === 1) w.files.clear(); };
+    await sendFile(box);
+    await flush();
+    expect(w.uploads).toBe(2);
+    expect(w.encrypted).toBe(1);
+    expect(w.received).toHaveLength(1);
+  });
+
+  it('fichier toujours introuvable : refusé, sans tourner en boucle', async () => {
+    const { w, deps } = world();
+    deps.upload = async () => { w.uploads++; };
+    const box = createOutbox(deps);
+    box.start(ME);
+    await sendFile(box);
+    await flush();
+    expect(w.uploads).toBe(2);
+    expect((await box.pending(CONV))[0].refused).toBeDefined();
+  });
+
+  it('refus du serveur : son explication est gardée, et les messages suivants partent', async () => {
+    const { w, deps } = world();
+    w.refuseFile = new ApiError('Réessayez demain.', false, 403);
+    const box = createOutbox(deps);
+    box.start(ME);
+    await sendFile(box);
+    await write(box, 'texte');
+    await flush();
+    expect((await box.pending(CONV))[0].refused).toBe('Réessayez demain.');
+    expect(w.received.map(m => m.text)).toEqual(['texte']);
+  });
+
+  it('message abandonné : son fichier quitte le téléphone', async () => {
+    const { w, deps } = world();
+    w.online = false;
+    const box = createOutbox(deps);
+    box.start(ME);
+    await sendFile(box);
+    await box.remove((await box.pending(CONV))[0].id);
+    expect(w.discarded).toEqual(['m-photo']);
+  });
 });

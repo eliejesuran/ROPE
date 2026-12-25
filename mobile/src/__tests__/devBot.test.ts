@@ -11,11 +11,15 @@
  * Options : ROPE_BOT_PHONE  (défaut +32499000099)
  *           ROPE_BOT_MINUTES (défaut 45)
  *           ROPE_BOT_DIR    (journal + trousseau, défaut $TMPDIR/rope-bot)
+ *           ROPE_BOT_PHOTO  (JPEG envoyé quand on lui écrit « photo »)
+ *           ROPE_BOT_VOICE  (M4A envoyé quand on lui écrit « vocal »)
+ * Il répond en citant le message, et renvoie les photos et vocaux reçus.
  */
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { createDevice } from './helpers/device';
+import type { Content } from '../services/content';
 
 const ENABLED = process.env.ROPE_BOT === '1';
 const PHONE   = process.env.ROPE_BOT_PHONE ?? '+32499000099';
@@ -70,9 +74,41 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     persist();
     log(`PRÊT — numéro du compte de test : ${PHONE}`);
 
-    async function sendText(convId: string, text: string): Promise<void> {
-      const enc = await bot.crypto.drEncrypt(convId, text);
-      await bot.api.messages.send(convId, enc.ciphertext, enc.iv, JSON.stringify(enc.header), null);
+    async function send(convId: string, content: Content): Promise<void> {
+      const media = 'media' in content ? content.media : undefined;
+      if (media) await bot.api.media.upload(media.id, convId, bot.mediaFiles.mediaPath(convId, media.id));
+      const enc = await bot.crypto.drEncrypt(convId, bot.content.encodeContent(content));
+      await bot.api.messages.send(
+        convId, enc.ciphertext, enc.iv, JSON.stringify(enc.header), null, undefined, media?.id,
+      );
+    }
+    const sendText = (convId: string, text: string) => send(convId, { kind: 'text', text });
+
+    async function seal(convId: string, bytes: Uint8Array) {
+      const uri = 'file:///cache/a-envoyer';
+      bot.fs.__corrupt(uri, `b64:${Buffer.from(bytes).toString('base64')}`);
+      return bot.mediaFiles.sealFile(convId, uri);
+    }
+
+    /** Réponse à un message : il est cité, et une photo ou un vocal revient. */
+    async function answer(convId: string, message: { id: string; sender_id: string }, content: Content): Promise<void> {
+      const quote = bot.content.quoteOf(message, content);
+      const { ROPE_BOT_PHOTO: photo, ROPE_BOT_VOICE: voice } = process.env;
+      if (content.kind === 'photo' || content.kind === 'voice') {
+        const bytes = await bot.media.readMedia(convId, content.media);
+        log(`fichier ouvert : ${bytes.length} octets, début ${Buffer.from(bytes.slice(0, 12)).toString('hex')}`);
+        fs.writeFileSync(path.join(DIR, `recu.${content.kind === 'photo' ? 'jpg' : 'm4a'}`), bytes);
+        await send(convId, { ...content, media: await seal(convId, bytes), quote });
+      } else if (photo && /photo/i.test(content.text)) {
+        const media = await seal(convId, fs.readFileSync(photo));
+        await send(convId, { kind: 'photo', text: 'Une photo pour toi', media, width: 1200, height: 900, quote });
+      } else if (voice && /vocal/i.test(content.text)) {
+        const media = await seal(convId, fs.readFileSync(voice));
+        const levels = Array.from({ length: 32 }, (_, i) => Math.round(4 + 4 * Math.sin(i)));
+        await send(convId, { kind: 'voice', text: '', media, seconds: 4, levels, quote });
+      } else {
+        await send(convId, { kind: 'text', text: 'Bien reçu.', quote });
+      }
     }
 
     async function handle(c: { conversation_id: string; contact_id: string; phone_last4: string }): Promise<void> {
@@ -106,8 +142,9 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
           if (!m.ratchet_header) throw new Error('message sans en-tête Double Ratchet');
           const text = await bot.crypto.drDecrypt(convId, m.ciphertext, m.iv, JSON.parse(m.ratchet_header));
           seen.add(m.id);
-          log(`${who} → « ${text} »`);
-          await sendText(convId, `Reçu et déchiffré : « ${text} »`);
+          const content = bot.content.decodeContent(text);
+          log(`${who} → « ${bot.content.summary(content)} »`);
+          await answer(convId, m, content);
           log(`${who} ← réponse envoyée`);
         } catch (err: any) {
           const n = (failures.get(m.id) ?? 0) + 1;

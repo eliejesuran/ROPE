@@ -24,12 +24,19 @@ const PAIRS: Array<[keyof Theme, keyof Theme]> = [
   ['danger', 'bg'], ['danger', 'raised'], ['danger', 'bubbleMine'], ['danger', 'bubbleTheirs'],
   ['ephemeral', 'surface'], ['ephemeral', 'bubbleMine'], ['ephemeral', 'bubbleTheirs'], ['ephemeral', 'warnBg'],
   ['ok', 'bg'],
+  // Auteur d'une citation dans une bulle
+  ['accent', 'bubbleMine'], ['accent', 'bubbleTheirs'],
 ];
 
 describe.each([['nuit', darkTheme], ['jour', lightTheme]])('mode %s', (_name, theme) => {
   it.each(PAIRS)('%s sur %s : contraste d\'au moins 4,5:1', (fg, bg) => {
     expect(contrast(theme[fg] as string, theme[bg] as string)).toBeGreaterThanOrEqual(4.5);
   });
+});
+
+it.each([['nuit', darkTheme], ['jour', lightTheme]])('mode %s : une étoile obtenue se distingue des autres', (_n, t) => {
+  expect(t.star).not.toBe(t.starOff);
+  expect(contrast(t.star, t.starOff)).toBeGreaterThan(1.3);
 });
 
 it('zones tactiles : 44 pt au moins (Apple)', () => {

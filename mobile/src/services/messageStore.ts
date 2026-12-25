@@ -19,6 +19,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import { aesGcmEncryptString, aesGcmDecryptString, b64ToU8 } from './aes';
+import { mediaOf } from './content';
+import { removeConversationMedia, removeMedia, wipeMediaFiles } from './mediaFiles';
 
 const STORE_DIR = `${FileSystem.documentDirectory}msgstore/`;
 
@@ -85,6 +87,13 @@ function fileFor(convId: string): string {
   return `${STORE_DIR}${convId}.json`;
 }
 
+/** Message éphémère expiré : sa photo ou sa voix part avec son texte. */
+function forget(convId: string, store: ConvStore, msgId: string): void {
+  const media = mediaOf(store[msgId].p);
+  if (media) removeMedia(convId, media.id);
+  delete store[msgId];
+}
+
 function loadConvStore(convId: string): Promise<ConvStore> {
   const cached = memCache.get(convId);
   if (cached) return Promise.resolve(cached);
@@ -119,7 +128,7 @@ async function doLoadConvStore(convId: string): Promise<ConvStore> {
   let pruned = false;
   for (const [id, entry] of Object.entries(store)) {
     if (entry.exp && new Date(entry.exp).getTime() <= now) {
-      delete store[id];
+      forget(convId, store, id);
       pruned = true;
     }
   }
@@ -145,7 +154,7 @@ export async function getPlaintext(convId: string, msgId: string): Promise<strin
   const entry = store[msgId];
   if (!entry) return null;
   if (entry.exp && new Date(entry.exp).getTime() <= Date.now()) {
-    delete store[msgId];
+    forget(convId, store, msgId);
     await persistConvStore(convId);
     return null;
   }
@@ -202,12 +211,14 @@ export async function getHistory(convId: string): Promise<HistoryMessage[]> {
 export async function deleteConversationStore(convId: string): Promise<void> {
   memCache.delete(convId);
   await FileSystem.deleteAsync(fileFor(convId), { idempotent: true }).catch(() => {});
+  await removeConversationMedia(convId);
 }
 
 /** Erases the whole local message store + its encryption key (GDPR deletion). */
 export async function wipeMessageStore(): Promise<void> {
   memCache.clear();
   await FileSystem.deleteAsync(STORE_DIR, { idempotent: true }).catch(() => {});
+  await wipeMediaFiles();
   await SecureStore.deleteItemAsync('msgstore_key');
   storeKeyPromise = null;   // sinon la clé effacée resterait mémoïsée
 }

@@ -13,6 +13,7 @@ module.exports = {
   moduleNameMapper: {
     '^expo-secure-store$':        '<rootDir>/src/__tests__/__mocks__/expo-secure-store.ts',
     '^expo-crypto$':              '<rootDir>/src/__tests__/__mocks__/expo-crypto.ts',
+    '^expo-file-system$':         '<rootDir>/src/__tests__/__mocks__/expo-file-system.ts',
     '^expo-file-system/legacy$':  '<rootDir>/src/__tests__/__mocks__/expo-file-system-legacy.ts',
     '^expo-contacts$':            '<rootDir>/src/__tests__/__mocks__/expo-contacts.ts',
     '^expo-notifications$':       '<rootDir>/src/__tests__/__mocks__/expo-notifications.ts',

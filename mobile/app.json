@@ -21,6 +21,7 @@
     },
     "android": {
       "package": "be.eliejesuran.rope",
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#003399"
@@ -28,7 +29,12 @@
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "blockedPermissions": [
-        "android.permission.WRITE_CONTACTS"
+        "android.permission.WRITE_CONTACTS",
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
     "web": {
@@ -41,6 +47,20 @@
         "expo-contacts",
         {
           "contactsPermission": "ROPE compare les numéros de vos contacts à ceux des utilisateurs de ROPE pour vous montrer qui vous pouvez joindre. Les numéros sont vérifiés puis oubliés aussitôt par notre serveur."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pour envoyer une photo dans une conversation. ROPE ne reçoit que les photos que vous choisissez.",
+          "cameraPermission": "ROPE n'utilise pas l'appareil photo : vous choisissez une photo dans votre galerie.",
+          "microphonePermission": "Pour enregistrer un message vocal. ROPE n'écoute que pendant l'enregistrement, et le chiffre sur votre téléphone avant de l'envoyer."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Pour enregistrer un message vocal. ROPE n'écoute que pendant l'enregistrement, et le chiffre sur votre téléphone avant de l'envoyer."
         }
       ]
     ],

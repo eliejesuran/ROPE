@@ -2,17 +2,21 @@ import React from 'react';
 import { Text } from 'react-native';
 import { useTheme } from '../services/theme';
 
-/** Toutes petites étoiles de proximité (services/affinity.ts). Rien à 0. */
+const MAX = 5;
+
+/** Étoiles de proximité, sur 5 (services/affinity.ts). Rien tant qu'aucun message n'est échangé. */
 export function Stars({ count }: { count: number }) {
-  const { star } = useTheme();
+  const { star, starOff } = useTheme();
   if (count <= 0) return null;
+  const on = Math.min(MAX, count);
   return (
     <Text
-      style={{ color: star, fontSize: 9, letterSpacing: 0.5 }}
+      style={{ color: star, fontSize: 11, letterSpacing: 0.5 }}
       maxFontSizeMultiplier={1.6}
-      accessibilityLabel={`${count} étoile${count > 1 ? 's' : ''} sur 5`}
+      accessibilityLabel={`${on} étoile${on > 1 ? 's' : ''} sur ${MAX}`}
     >
-      {'★'.repeat(count)}
+      {'★'.repeat(on)}
+      <Text style={{ color: starOff }}>{'★'.repeat(MAX - on)}</Text>
     </Text>
   );
 }

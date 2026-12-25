@@ -9,6 +9,9 @@
  */
 import type * as AesModule          from '../../services/aes';
 import type * as CryptoModule       from '../../services/crypto';
+import type * as ContentModule      from '../../services/content';
+import type * as MediaModule        from '../../services/media';
+import type * as MediaFilesModule   from '../../services/mediaFiles';
 import type * as MessageStoreModule from '../../services/messageStore';
 import type * as SecureFilesModule  from '../../services/secureFiles';
 import type * as SessionModule      from '../../services/session';
@@ -20,6 +23,9 @@ export interface Device {
   name:         string;
   aes:          typeof AesModule;
   crypto:       typeof CryptoModule;
+  content:      typeof ContentModule;
+  media:        typeof MediaModule;
+  mediaFiles:   typeof MediaFilesModule;
   messageStore: typeof MessageStoreModule;
   secureFiles:  typeof SecureFilesModule;
   session:      typeof SessionModule;
@@ -35,6 +41,9 @@ export function createDevice(name: string): Device {
       name,
       aes:          require('../../services/aes'),
       crypto:       require('../../services/crypto'),
+      content:      require('../../services/content'),
+      media:        require('../../services/media'),
+      mediaFiles:   require('../../services/mediaFiles'),
       messageStore: require('../../services/messageStore'),
       secureFiles:  require('../../services/secureFiles'),
       session:      require('../../services/session'),

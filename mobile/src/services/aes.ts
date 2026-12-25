@@ -45,8 +45,10 @@ export async function aesGcmDecryptString(
 // ── Base64 / binary / Uint8Array helpers ─────────────────────────────────────
 
 export function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let bin = '';
-  bytes.forEach(b => (bin += String.fromCharCode(b)));
+  let bin = '';                                  // par blocs : une photo compte des centaines de ko
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192) as unknown as number[]);
+  }
   return btoa(bin);
 }
 

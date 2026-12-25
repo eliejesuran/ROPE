@@ -17,6 +17,7 @@ import { api, isTransient } from './api';
 import { createCatchUp } from './catchUp';
 import { onConnectionChange } from './connection';
 import { drCanSend, drEncrypt, getKnownPeerIk, getSessionRole } from './crypto';
+import { mediaPath, removeMedia } from './mediaFiles';
 import { setPlaintext } from './messageStore';
 import { getJSON, onWipe, setJSON } from './secureFiles';
 import { openSession } from './session';
@@ -33,7 +34,9 @@ export interface Outgoing {
   convId:    string;
   contactId: string;
   senderId:  string;
-  text:      string;
+  text:      string;           // contenu encodé (content.ts)
+  mediaId?:  string;           // photo ou vocal, chiffré sur ce téléphone (mediaFiles.ts)
+  uploaded?: boolean;          // le serveur a le fichier, le message peut partir
   expiresIn: number | null;    // compté par le serveur, à partir de l'envoi réel
   createdAt: string;
   peerIk:    string | null;    // identité du contact quand le message a été écrit
@@ -60,6 +63,10 @@ export interface OutboxDeps {
   sessionId(convId: string):   Promise<string | null>;
   peerIk(convId: string):      Promise<string | null>;
   encrypt(convId: string, text: string): Promise<{ ciphertext: string; iv: string; header: unknown }>;
+  /** Envoie la photo ou le vocal. Refait sans doublon après une réponse perdue. */
+  upload(item: Outgoing):      Promise<void>;
+  /** Message abandonné : sa photo ou son vocal quitte le téléphone. */
+  discard(item: Outgoing):     void;
   send(item: Outgoing, payload: OutgoingPayload): Promise<SentInfo>;
   /** Range le texte dans l'historique : il ne pourra jamais être redéchiffré. */
   store(item: Outgoing, result: SentInfo): Promise<void>;
@@ -133,7 +140,7 @@ export function createOutbox(deps: OutboxDeps) {
   }
 
   /** Faux si la conversation ne peut pas encore envoyer. */
-  async function deliver(item: Outgoing): Promise<boolean> {
+  async function deliver(item: Outgoing, reuploading = false): Promise<boolean> {
     const { id, convId } = item;
     await deps.openSession(item);
 
@@ -141,6 +148,21 @@ export function createOutbox(deps: OutboxDeps) {
     if (item.peerIk && peerIk && peerIk !== item.peerIk) {
       await refuse(id, IDENTITY_CHANGED);
       return true;
+    }
+
+    // Le fichier d'abord : le message ne doit jamais arriver sans sa photo
+    if (item.mediaId && !item.uploaded) {
+      if (!(await deps.canSend(convId))) return false;
+      try {
+        await deps.upload(item);
+      } catch (err) {
+        if (!find(id)) return true;
+        if (isTransient(err) || statusOf(err) === 401 || statusOf(err) === undefined) throw err;
+        await refuse(id, (err as Error).message);
+        return true;
+      }
+      if (!find(id)) return true;
+      await update(id, { uploaded: true });
     }
 
     const session = await deps.sessionId(convId);
@@ -159,6 +181,12 @@ export function createOutbox(deps: OutboxDeps) {
     try {
       result = await deps.send(item, payload);
     } catch (err) {
+      if (statusOf(err) === 410 && item.mediaId && !reuploading) {
+        // Resté trop longtemps en attente, le fichier a été purgé du serveur
+        await update(id, { uploaded: false });
+        const again = find(id);
+        return again ? deliver(again, true) : true;
+      }
       if (!find(id)) return true;   // vu entre-temps sur le serveur, ou effacé
       if (isTransient(err) || statusOf(err) === 401 || statusOf(err) === undefined) throw err;
       await refuse(id, refusalText(err));
@@ -206,7 +234,9 @@ export function createOutbox(deps: OutboxDeps) {
     kick(): void { queue.request(); },
 
     /** Ajoute un message, déjà affichable quand la promesse se résout. */
-    add(message: { convId: string; contactId: string; text: string; expiresIn: number | null }): Promise<void> {
+    add(message: {
+      convId: string; contactId: string; text: string; expiresIn: number | null; mediaId?: string;
+    }): Promise<void> {
       const senderId = self;
       // L'un après l'autre : deux messages rapprochés gardent leur ordre
       const run = adding.then(async () => {
@@ -266,6 +296,7 @@ export function createOutbox(deps: OutboxDeps) {
       if (!item) return;
       items = items.filter(i => i.id !== id);
       emit(item.convId);
+      deps.discard(item);
       await deps.save(items);
     },
 
@@ -301,7 +332,9 @@ export const outbox = createOutbox({
   sessionId:   async convId => (await getSessionRole(convId))?.ekPub ?? null,
   peerIk:      getKnownPeerIk,
   encrypt:     drEncrypt,
-  send:        (i, p) => api.messages.send(i.convId, p.ciphertext, p.iv, p.ratchetHeader, i.expiresIn, i.id),
+  upload:      i => api.media.upload(i.mediaId!, i.convId, mediaPath(i.convId, i.mediaId!)),
+  discard:     i => { if (i.mediaId) removeMedia(i.convId, i.mediaId); },
+  send:        (i, p) => api.messages.send(i.convId, p.ciphertext, p.iv, p.ratchetHeader, i.expiresIn, i.id, i.mediaId),
   store:       (i, r) => setPlaintext(i.convId, r.id, i.text, r.expiresAt, { senderId: i.senderId, sentAt: r.sentAt }),
 });
 

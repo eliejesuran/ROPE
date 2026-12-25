@@ -1,3 +1,4 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import { API_URL as BASE_URL } from './config';
 import { setOffline } from './connection';
@@ -32,6 +33,7 @@ const UNAVAILABLE = 'Le serveur ne répond pas. Réessayez dans un instant.';
 // clientId ; session : ensureSession).
 const READ_TIMEOUT_MS  = 15000;
 const WRITE_TIMEOUT_MS = 20000;
+const FILE_TIMEOUT_MS  = 120000;
 
 async function request<T>(
   path: string,
@@ -78,6 +80,41 @@ async function request<T>(
   }
 }
 
+/**
+ * Envoi ou réception d'un fichier, de disque à réseau sans passer par
+ * JavaScript. Mêmes erreurs que `request`.
+ */
+async function transfer(
+  mediaPath: string,
+  start: (url: string, options: { headers: Record<string, string>; sessionType: number }) =>
+    { run: () => Promise<{ status: number; body?: string } | null | undefined>; cancel: () => Promise<void> },
+): Promise<void> {
+  const token = await getToken();
+  const task = start(`${BASE_URL}/api/media/${mediaPath}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    // Au premier plan : en arrière-plan, iOS attendrait le réseau sans rien dire
+    sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
+  });
+  const timeout = setTimeout(() => { task.cancel().catch(() => {}); }, FILE_TIMEOUT_MS);
+  let res: { status: number; body?: string } | null | undefined;
+  try {
+    res = await task.run();
+  } catch {
+    res = null;
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!res) {
+    setOffline(true);
+    throw new ApiError(OFFLINE, true);
+  }
+  setOffline(false);
+  if (res.status >= 200 && res.status < 300) return;
+  let error = UNAVAILABLE;
+  try { error = JSON.parse(res.body ?? '').error || error; } catch { /* page du proxy */ }
+  throw new ApiError(error, res.status >= 500 || res.status === 429, res.status);
+}
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 export const api = {
@@ -99,6 +136,9 @@ export const api = {
 
     /** Nouveau jeton de 30 jours, contre l'actuel. */
     refresh: () => request<{ token: string }>('/api/auth/refresh', { method: 'POST' }),
+
+    /** Ferme la session côté serveur : le jeton ne vaut plus rien, plus de notifications. */
+    logout: () => request<{ success: boolean }>('/api/auth/logout', { method: 'POST' }),
   },
 
   contacts: {
@@ -125,11 +165,33 @@ export const api = {
       ),
 
     /** `clientId` : identifiant d'envoi. Renvoyé après une réponse perdue, il évite le doublon. */
-    send: (conversationId: string, ciphertext: string, iv: string, ratchetHeader?: string, expiresIn?: number | null, clientId?: string) =>
+    send: (conversationId: string, ciphertext: string, iv: string, ratchetHeader?: string, expiresIn?: number | null, clientId?: string, mediaId?: string) =>
       request<{ id: string; sentAt: string; expiresAt: string | null }>('/api/messages', {
         method: 'POST',
-        body: JSON.stringify({ conversationId, ciphertext, iv, ratchetHeader, expiresIn: expiresIn ?? undefined, clientId }),
+        body: JSON.stringify({ conversationId, ciphertext, iv, ratchetHeader, expiresIn: expiresIn ?? undefined, clientId, mediaId }),
       }),
+  },
+
+  /** Photos et messages vocaux, déjà chiffrés (mediaFiles.ts). */
+  media: {
+    upload: (id: string, conversationId: string, fileUri: string) =>
+      transfer(`${id}?conversationId=${conversationId}`, (url, options) => {
+        const task = FileSystem.createUploadTask(url, fileUri, {
+          ...options,
+          headers: { ...options.headers, 'Content-Type': 'application/octet-stream' },
+          httpMethod: 'PUT',
+          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+        });
+        return { run: () => task.uploadAsync(), cancel: () => task.cancelAsync() };
+      }),
+
+    download: (id: string, fileUri: string) =>
+      transfer(id, (url, options) => {
+        const task = FileSystem.createDownloadResumable(url, fileUri, options);
+        return { run: () => task.downloadAsync(), cancel: () => task.cancelAsync() };
+      }),
+
+    remove: (id: string) => request<{ success: boolean }>(`/api/media/${id}`, { method: 'DELETE' }),
   },
 
   account: {

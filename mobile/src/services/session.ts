@@ -23,6 +23,7 @@ import {
   isMissingLocalKeyError,
   getKnownPeerIk,
   setKnownPeerIk,
+  retireSharedSecret,
 } from './crypto';
 
 export interface X3DHInitRecord {
@@ -104,15 +105,24 @@ async function establish(
   // Session locale confirmée par le serveur ? On la garde telle quelle.
   if (local && complete && serverInit && serverInit.ekPub === local.ekPub) {
     const iAmInitiator = serverInit.initiatorId === selfId;
+    await retireSharedSecret(convId);
     if (local.role === 'initiator' && iAmInitiator)  return 'initiator';
     if (local.role === 'responder' && !iAmInitiator) return 'responder';
   }
 
-  // Sinon : on repart de ce que le serveur atteste (l'historique reste en place)
+  // Sinon : on repart de ce que le serveur atteste (l'historique reste en place).
+  // Sauf l'identité du contact : le serveur n'en est pas l'arbitre. Elle reste
+  // épinglée, même si la suite échoue, et une autre est toujours annoncée.
+  const pinned = await getKnownPeerIk(convId);
   await wipeConversationCrypto(convId);
+  if (pinned) await setKnownPeerIk(convId, pinned);
+  const announce = async (ikPub: string) => {
+    if (pinned && ikPub !== pinned) await setIdentityAlert(convId, true);
+  };
 
   if (serverInit && serverInit.initiatorId !== selfId) {
     try {
+      await announce(serverInit.ikPub);
       await x3dhResponder(convId, serverInit);
       return 'responder';
     } catch (err) {
@@ -146,6 +156,7 @@ async function establish(
     return establish(convId, selfId, peerId, myIkPub, keys, attempt + 1);
   }
 
+  await announce(bundle.ikPub);
   await prepared.commit();
   return 'initiator';
 }
@@ -188,9 +199,9 @@ async function open(
       console.warn('[X3DH] Peer identity changed — resetting session');
       await setIdentityAlert(convId, true);   // d'abord : l'alerte ne doit pas se perdre
       await wipeConversationCrypto(convId);
-    } else if (!known && (await hasDRState(convId))) {
-      await setKnownPeerIk(convId, peerIk);   // session d'avant l'épinglage : confiance au premier usage
     }
+    // Confiance au premier usage ; la session qui suit doit venir de cette identité
+    if (known !== peerIk) await setKnownPeerIk(convId, peerIk);
   } catch (err) {
     if (isTransient(err)) {
       if (complete) return;   // hors ligne : inutile d'attendre une seconde requête

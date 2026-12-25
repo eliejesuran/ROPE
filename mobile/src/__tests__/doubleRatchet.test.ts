@@ -305,3 +305,21 @@ describe('persistance de l\'état (régression bug #10)', () => {
     expect((await legacy.secureFiles.getJSON<any>(`dr_${CONV}`)).Ns).toBe(3);
   });
 });
+
+describe('taille de l\'état', () => {
+  it('les clés sautées restent bornées, et la conversation continue', async () => {
+    // Le contact saute 49 messages à chaque changement de clé
+    for (let round = 0; round < 14; round++) {
+      let last;
+      for (let i = 0; i < 50; i++) last = await send(alice, CONV, `${round}-${i}`);
+      expect(await receive(bob, CONV, last!)).toBe(`${round}-49`);
+      await receive(alice, CONV, await send(bob, CONV, 'ok'));
+    }
+    const state = await bob.secureFiles.getJSON<any>(`dr_${CONV}`);
+    expect(Object.keys(state.MK_skipped)).toHaveLength(500);
+
+    const recent = await send(alice, CONV, 'sauté');
+    await receive(bob, CONV, await send(alice, CONV, 'suivant'));
+    expect(await receive(bob, CONV, recent)).toBe('sauté');
+  });
+});

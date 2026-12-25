@@ -7,6 +7,7 @@
  * Reproduit le scénario de production : Alice initie, Bob a un état
  * d'initiateur hérité (ancienne version), puis Coucou → lecture par Bob.
  */
+import { randomBytes } from 'crypto';
 import { createDevice, type Device } from './helpers/device';
 
 const LIVE = process.env.ROPE_LIVE === '1';
@@ -76,5 +77,26 @@ describeLive('bout en bout contre le backend réel', () => {
     expect(await alice.crypto.drDecrypt(
       conv, answer.ciphertext, answer.iv, JSON.parse(answer.ratchet_header),
     )).toBe('Salut');
+
+    // Photo : chiffrée par Alice, relue par Bob, puis effacée du vrai serveur
+    const bytes = new Uint8Array(randomBytes(400_000));
+    alice.fs.__corrupt('file:///cache/photo.jpg', `b64:${Buffer.from(bytes).toString('base64')}`);
+    const media = await alice.mediaFiles.sealFile(conv, 'file:///cache/photo.jpg');
+    await alice.api.media.upload(media.id, conv, alice.mediaFiles.mediaPath(conv, media.id));
+    const sealed = await alice.crypto.drEncrypt(conv, alice.content.encodeContent({
+      kind: 'photo', text: 'La mer', media, width: 1600, height: 1200, quote: { id: answer.id, from: b.id, text: 'Salut' },
+    }));
+    await alice.api.messages.send(
+      conv, sealed.ciphertext, sealed.iv, JSON.stringify(sealed.header), null, undefined, media.id,
+    );
+    const received = (await bob.api.messages.get(conv)).messages.at(-1);
+    const content = bob.content.decodeContent(await bob.crypto.drDecrypt(
+      conv, received.ciphertext, received.iv, JSON.parse(received.ratchet_header),
+    ));
+    if (content.kind !== 'photo') throw new Error(`reçu : ${content.kind}`);
+    expect(content.quote?.text).toBe('Salut');
+    expect(Buffer.compare(await bob.media.readMedia(conv, content.media), bytes)).toBe(0);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await expect(alice.api.media.download(media.id, 'file:///cache/x')).rejects.toMatchObject({ status: 404 });
   });
 });
