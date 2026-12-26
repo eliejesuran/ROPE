@@ -187,6 +187,15 @@ describe('historique autonome (sans le serveur)', () => {
     expect((await device.messageStore.getHistory(CONV)).map(m => m.id)).toEqual(['m2']);
   });
 
+  it('ne rend pas un message accessoire d\'une version plus récente, mais le garde', async () => {
+    const reaction = '\u0001rope1:{"kind":"reaction","quiet":true,"to":"m1","emoji":"👍"}';
+    await device.messageStore.setPlaintext(CONV, 'm1', 'bonjour', null, { senderId: 'bob', sentAt: at(1) });
+    await device.messageStore.setPlaintext(CONV, 'm2', reaction,  null, { senderId: 'bob', sentAt: at(2) });
+    const reopened = restartDevice(device);
+    expect((await reopened.messageStore.getHistory(CONV)).map(m => m.id)).toEqual(['m1']);
+    expect(await reopened.messageStore.getPlaintext(CONV, 'm2')).toBe(reaction);
+  });
+
   it('est vide après suppression de la conversation', async () => {
     await device.messageStore.setPlaintext(CONV, 'm1', 'x', null, { senderId: 'bob', sentAt: at(1) });
     await device.messageStore.deleteConversationStore(CONV);

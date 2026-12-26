@@ -1,6 +1,6 @@
 /** Contenu des messages : ce qu'un autre téléphone envoie n'est jamais cru sur parole. */
 import {
-  clock, decodeContent, encodeContent, mediaOf, QUOTE_MAX, quoteOf, summary, type Content,
+  clock, decodeContent, encodeContent, isQuiet, mediaOf, QUOTE_MAX, quoteOf, summary, type Content,
 } from '../services/content';
 import { BARS, levelFromDb, resample } from '../services/levels';
 
@@ -93,6 +93,28 @@ describe('contenu reçu mal formé', () => {
     expect(forged({ kind: 'text', text: 'Oui', quote: { id: 3 } })).toEqual({ kind: 'text', text: 'Oui' });
     const long = forged({ kind: 'text', text: 'Oui', quote: { ...quote, text: 'a'.repeat(5000) } }) as any;
     expect(long.quote.text).toHaveLength(QUOTE_MAX);
+  });
+});
+
+describe('genre d\'une version plus récente, dit accessoire', () => {
+  const quiet = (value: unknown) => isQuiet('\u0001rope1:' + JSON.stringify(value));
+
+  it('une réaction est tue', () => {
+    expect(quiet({ kind: 'reaction', quiet: true, to: 'srv-1', emoji: '👍' })).toBe(true);
+  });
+
+  it.each<[string, unknown]>([
+    ['genre inconnu ordinaire', { kind: 'video', media }],
+    ['marque qui n\'est pas « true »', { kind: 'reaction', quiet: 1 }],
+    ['texte', { kind: 'text', text: 'Bonjour', quiet: true }],
+    ['photo', { ...photo, quiet: true }],
+    ['message caché', { kind: 'hidden', content: { kind: 'text', text: 'a' }, quiet: true }],
+    ['rien', null],
+  ])('%s : toujours montré', (_n, value) => expect(quiet(value)).toBe(false));
+
+  it('texte simple, JSON coupé : toujours montrés', () => {
+    expect(isQuiet('{"kind":"reaction","quiet":true}')).toBe(false);
+    expect(isQuiet('\u0001rope1:{"kind":"reaction","quiet":true')).toBe(false);
   });
 });
 

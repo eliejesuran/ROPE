@@ -17,7 +17,7 @@ import { upsertMessage } from '../services/messageList';
 import { markUnread } from '../services/conversationCache';
 import { createEchoGuard } from '../services/composer';
 import {
-  decodeContent, encodeContent, quoteOf, summary, type Content, type MediaRef, type Quote,
+  decodeContent, encodeContent, isQuiet, quoteOf, summary, type Content, type MediaRef, type Quote,
 } from '../services/content';
 import { NOTE } from '../services/groupStore';
 import { hasLink } from '../services/links';
@@ -362,7 +362,8 @@ export function Conversation({
   // Un message éphémère quitte l'écran à l'expiration, sans attendre la réouverture
   // Les messages en attente suivent, à la fin
   const rows = useMemo<Row[]>(() => [
-    ...messages.filter(m => !m.expires_at || new Date(m.expires_at).getTime() > Date.now()),
+    ...messages.filter(m => (!m.expires_at || new Date(m.expires_at).getTime() > Date.now())
+      && (m.plaintext === undefined || !isQuiet(m.plaintext))),
     // Dans un groupe, le message garde l'identifiant tiré ici : déjà rangé, il n'attend plus
     ...pending.filter(p => !messages.some(m => m.id === p.id)).map(p => ({
       id: p.id, client_id: p.id, sender_id: p.senderId,

@@ -110,6 +110,22 @@ describe('écrire', () => {
   });
 });
 
+it('message accessoire d\'une version plus récente : ni bulle, ni non lu, ni erreur', async () => {
+  await family();
+  await say(ana, 'Bonjour');
+  await flushed(ana);
+  await open(bob);
+  await say(ana, '\u0001rope1:{"kind":"reaction","quiet":true,"to":"x","emoji":"👍"}', { silent: true });
+  await flushed(ana);
+  expect((await list(bob))[0].unread_count).toBe(0);
+  await open(bob);
+  expect((await screen(bob)).at(-1)).toBe('Ana : Bonjour');
+  await say(ana, 'La suite');
+  await flushed(ana);
+  await open(bob);
+  expect((await screen(bob)).slice(-2)).toEqual(['Ana : Bonjour', 'Ana : La suite']);
+});
+
 describe('lu et non lu', () => {
   it('la liste range le message sans le marquer lu, l\'ouvrir le marque', async () => {
     await family();

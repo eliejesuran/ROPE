@@ -19,7 +19,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import { aesGcmEncryptString, aesGcmDecryptString, b64ToU8 } from './aes';
-import { mediaOf } from './content';
+import { isQuiet, mediaOf } from './content';
 import { removeConversationMedia, removeMedia, wipeMediaFiles } from './mediaFiles';
 
 const STORE_DIR = `${FileSystem.documentDirectory}msgstore/`;
@@ -195,12 +195,12 @@ export async function rememberMeta(convId: string, messages: MessageMeta[]): Pro
   if (changed) await persistConvStore(convId);
 }
 
-/** Everything readable on this phone for a conversation, oldest first. */
+/** Everything to show on this phone for a conversation, oldest first. */
 export async function getHistory(convId: string): Promise<HistoryMessage[]> {
   const store = await loadConvStore(convId);
   const now = Date.now();
   return Object.entries(store)
-    .filter(([, e]) => e.s && e.t && !(e.exp && new Date(e.exp).getTime() <= now))
+    .filter(([, e]) => e.s && e.t && !(e.exp && new Date(e.exp).getTime() <= now) && !isQuiet(e.p))
     .map(([id, e]) => ({
       id, sender_id: e.s!, sent_at: e.t!, plaintext: e.p, expires_at: e.exp ?? null,
     }))

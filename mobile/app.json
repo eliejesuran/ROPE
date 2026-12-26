@@ -14,10 +14,7 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "be.eliejesuran.rope",
-      "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": true
-      }
+      "bundleIdentifier": "be.eliejesuran.rope"
     },
     "android": {
       "package": "be.eliejesuran.rope",

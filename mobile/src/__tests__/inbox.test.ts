@@ -152,6 +152,20 @@ describe('messages arrivés conversation fermée', () => {
   });
 });
 
+// Une réaction, écrite par une version plus récente que celle-ci
+const REACTION = '\u0001rope1:{"kind":"reaction","quiet":true,"to":"x","emoji":"👍"}';
+
+it('message accessoire d\'une version plus récente : rien à lire, et la suite passe', async () => {
+  await write(alice, 'Bonjour');
+  await write(alice, REACTION);
+  await bob.inbox.receiveUnread(listed(), BOB);
+  expect(await preview()).toBe('Bonjour');
+  await write(alice, 'La suite');
+  await bob.inbox.receiveUnread(listed(), BOB);
+  expect(await preview()).toBe('La suite');
+  expect((await bob.messageStore.getHistory(CONV)).map(m => m.plaintext)).toEqual(['Bonjour', 'La suite']);
+});
+
 describe('texte de l\'aperçu', () => {
   const c = { conversation_id: CONV, last_message_at: at(0), unread_count: 0 };
   const line = (plaintext: string, sender_id = ALICE, expires_at: string | null = null) =>

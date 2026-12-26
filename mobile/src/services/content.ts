@@ -97,6 +97,21 @@ function readContent(v: any): Content {
   return UNKNOWN;
 }
 
+/**
+ * Message d'une version plus récente, que son expéditeur dit accessoire
+ * (`quiet: true` : une réaction, par exemple). Rien à l'écran, au lieu de
+ * « demande une version plus récente » à chaque fois. Il reste rangé : une
+ * version qui connaît ce genre le montrera.
+ */
+export function isQuiet(plaintext: string): boolean {
+  if (!plaintext.startsWith(MARK) || decodeContent(plaintext).kind !== 'unknown') return false;
+  try {
+    return JSON.parse(plaintext.slice(MARK.length))?.quiet === true;
+  } catch {
+    return false;
+  }
+}
+
 // ── Informations d'un groupe ────────────────────────────────────────────────
 // Nom du groupe et descriptions voyagent chiffrés, comme des messages : le
 // serveur ne les connaît pas. Hors d'un groupe, ce genre reste « unknown ».
