@@ -1,6 +1,6 @@
 # Sécurité, chiffrement, RGPD
 
-Fichiers : `mobile/src/services/crypto.ts` (X3DH, Double Ratchet), `session.ts`, `messageStore.ts`, `secureFiles.ts` ; `backend/src/routes/keys.js`, `controllers/messagesController.js`. Bugs crypto passés et leurs correctifs : [HISTORIQUE.md](HISTORIQUE.md).
+Fichiers : `mobile/src/services/crypto.ts` (X3DH, Double Ratchet), `session.ts`, `messageStore.ts`, `secureFiles.ts` ; `backend/src/routes/keys.js`, `controllers/messagesController.js`. Bugs crypto passés et leurs correctifs : les notes internes.
 
 ## Architecture de sécurité
 

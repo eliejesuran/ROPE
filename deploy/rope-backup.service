@@ -1,5 +1,5 @@
 # ROPE — sauvegarde chiffrée de la base (lancée par rope-backup.timer).
-# Installation : voir docs/DEPLOIEMENT.md, « Sauvegardes ».
+# Installation : voir les notes internes, « Sauvegardes ».
 [Unit]
 Description=ROPE - sauvegarde chiffrée de la base
 Requires=docker.service

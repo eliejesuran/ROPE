@@ -23,3 +23,8 @@ rope-app/
 
 # Dossier de soumission aux stores : hors du dépôt public (données personnelles, frais, textes en cours)
 dossier-soumission/
+
+# Notes internes : dans un dépôt privé à part (git notes-privees)
+/CLAUDE.md
+/docs/HISTORIQUE.md
+/docs/DEPLOIEMENT.md

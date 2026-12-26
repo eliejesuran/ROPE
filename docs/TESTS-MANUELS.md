@@ -1,6 +1,6 @@
 # Tests manuels
 
-À faire sur de vrais iPhone, avec un build EAS (voir [DEPLOIEMENT.md](DEPLOIEMENT.md), « Étapes mobile »).
+À faire sur de vrais iPhone, avec un build EAS (voir les notes internes, « Étapes mobile »).
 
 ## Push notifications (nécessite un **dev build EAS** — pas Expo Go)
 
