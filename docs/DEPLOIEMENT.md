@@ -78,6 +78,10 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
      ```
      SMS_SENDERS=+32:ROPE,+33:ROPE,+973:ROPE,+673:ROPE,+238:ROPE,+372:ROPE,+30:ROPE,+91:ROPE,+972:ROPE,+39:ROPE,+371:ROPE,+370:ROPE,+853:ROPE,+356:ROPE,+691:ROPE,+680:ROPE,+48:ROPE,+351:ROPE,+239:ROPE,+677:ROPE,+46:ROPE,+41:ROPE,+992:ROPE,+676:ROPE
      ```
+     **Objectif : toute l'UE** (demande du 26/12). 11 pays sur 27 sont dans la ligne ci-dessus. Les 16 autres, à ajouter **seulement** quand SMSBOX aura confirmé l'expéditeur « ROPE » pour chacun, et à cocher le même jour dans App Store Connect. Tarif relevé le 26/12 : 1,6 crédit comme la Belgique, sauf Allemagne, Croatie, Pays-Bas (1,7), Slovénie (3) et Bulgarie (3,2) :
+     ```
+     ,+49:ROPE,+43:ROPE,+359:ROPE,+357:ROPE,+385:ROPE,+45:ROPE,+34:ROPE,+358:ROPE,+36:ROPE,+353:ROPE,+352:ROPE,+31:ROPE,+40:ROPE,+421:ROPE,+386:ROPE,+420:ROPE
+     ```
   4. Même commande `up -d`, puis un essai avec un numéro absent de `REVIEW_ACCOUNTS`. En cas d'échec : `logs backend | grep "SMS refusé"`, le `code` est expliqué dans la [documentation](https://www.smsbox.be/en/api-documentation/reference) (10 = plus de crédit, 4 = clé refusée).
 - Passage à Infobip, à défaut (pas à pas : `00-MISE-EN-LIGNE.md` du dossier de soumission) : vraie URL et vraie clé, `SMS_SENDERS`, retirer les numéros de `REVIEW_ACCOUNTS` (les comptes restent, ils se connecteront par SMS), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. L'essai Infobip n'envoie qu'aux numéros vérifiés sur le compte ; avant l'offre payante, limiter les pays de destination (fraude aux SMS surtaxés) et demander la région UE verrouillée (checklist sécurité, ligne DPA).
 

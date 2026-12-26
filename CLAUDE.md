@@ -13,7 +13,7 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 
 - **Production** : API `https://api.ropeapp.eu`, site `https://ropeapp.eu`. Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` se connectent, aucun SMS envoyé.
 - **Groupes** : en ligne depuis le 25/12, **pas encore essayés sur de vrais iPhone**. Il faut le build interne `c4b9c8ba` ou plus récent, qui contient aussi les messages cachés, le bouton ＋ et la recherche générale. Quelqu'un dont l'app n'est pas à jour (`users.groups_ready` faux) peut être ajouté : ses messages l'attendent, sans notification ni pastille.
-- **App Store** : build de production n° 2 (`10aeafcc`) envoyé le 26/12 ; le n° 1 a été refusé (bug 51). Restent, dans App Store Connect : répondre sur le chiffrement, choisir ce build, soumettre avec « Publier manuellement ». Plus de build iPhone gratuit avant le 1ᵉʳ janvier. Le contenu de `mobile/` ajouté depuis part dans la version de janvier, avec les réactions.
+- **App Store** : build de production n° 2 (`10aeafcc`) envoyé le 26/12 et accepté par le contrôle automatique d'Apple ; le n° 1 a été refusé (bug 51). En attente : validation de l'attestation ANSSI par Apple. Restent ensuite, dans App Store Connect : répondre sur le chiffrement, choisir ce build, soumettre avec « Publier manuellement ». Plus de build iPhone gratuit avant le 1ᵉʳ janvier. Le contenu de `mobile/` ajouté depuis part dans la version de janvier, avec les réactions.
 - **iOS, essais** : build interne (profil `preview`) pour 2 iPhone (un 3ᵉ : [DEPLOIEMENT.md](docs/DEPLOIEMENT.md), « Ajouter un testeur »), à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
 - **Avant l'ouverture au public** : SMSBOX (intégré, jamais essayé avec une vraie clé ; Infobip abandonné le 25/12, son code reste), 24 pays dont la Belgique, la France et Israël, voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md) « Passage à SMSBOX » ; `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
@@ -119,6 +119,7 @@ Aucun bug grave connu. Corrigés du 24 au 26/12 : [HISTORIQUE.md](docs/HISTORIQU
 |---|---|---|
 | 🟠 1 | Android : clavier, marges, bouton retour, galerie, appareil photo, micro, glissements jamais vérifiés sur un appareil | Essai avec un APK `preview` |
 | 🟡 2 | Beaucoup de messages manqués d'un coup : lent (150 messages : 15 à 20 s au simulateur), rien ne s'affiche avant la fin | `setPlaintext` réécrit tout le fichier de la conversation à chaque message. Afficher au fur et à mesure est sans danger ; écrire par lots demande de ne perdre aucun texte si l'app est fermée au milieu (clé à usage unique) |
+| 🟡 2 bis | **Avant avril 2027**, prévu en janvier : Apple refusera les builds faits avec le SDK iOS 26 (avertissement ITMS-90725 reçu le 26/12 sur le build n° 2, sans effet d'ici là) | Expo SDK 54 compile avec Xcode 26. Passer au SDK 58 au moins (stable depuis octobre 2026, fait pour iOS 27 ; images EAS Xcode 27 disponibles). Quatre versions d'écart : seul dans son commit, `expo-doctor`, tests, puis simulateur, avant de dépenser un build |
 | ⚪ 3 | Pagination : deux messages à la même milliseconde, un peut manquer | Curseur `(sent_at, id)` |
 | ⚪ 4 | Écran de démarrage blanc en mode nuit | D'abord une image claire : le logo de `assets/splash-icon.png` est bleu foncé, illisible sur noir. Puis variante sombre dans `app.json`, nouveau build |
 | ⚪ 5 | `conversations` renvoie un texte chiffré inutile (`last_ciphertext` : les apps installées le testent, garder une valeur non vide) ; dépendances mobiles inutilisées (navigation, `@react-native-clipboard/clipboard`, screens ; `expo-clipboard` et gesture-handler servent, les garder) | Nettoyage |
@@ -133,6 +134,7 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | 1 | État du message : reçu, lu | M | « En attente » et « Non envoyé » existent (`outbox`) ; manque ce qui se passe chez le contact. `delivered_at` veut dire aujourd'hui « conversation ouverte », pas « arrivé sur le téléphone » : à séparer sans fausser les non lus |
 | **2. Juste après** | | | |
 | 1 bis | Réactions à un message (👍 ❤️) | M | Décidé le 26/12 pour la version de janvier. À deux, le serveur doit savoir qu'un message est silencieux (ni notification, ni non lu), comme `silent` dans les groupes |
+| 1 ter | **App en anglais** | M | À faire avant d'ouvrir les 16 pays de l'UE qui manquent. Prépare toutes les autres langues. Voir « Traductions » ci-dessous |
 | 2 | **Avis vocal à l'équipe de développement** | M | Voir ci-dessous |
 | 3 | **Aperçu d'un lien** (titre, image de la page) | M | Les adresses sont déjà cliquables (`links.ts`). Voir ci-dessous |
 | 4 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |
@@ -142,12 +144,18 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | **3. Plus tard** | | | |
 | 8 | Transfert vers un nouveau téléphone, puis multi-appareils | L | Refonte `device_keys` en `(user_id, device_id)`. Transférer aussi les fichiers `media/` |
 | 9 | Version ordinateur | L | Voir ci-dessous ; après le n° 8 |
-| 10 | App en néerlandais et en anglais | M | |
+| 10 | App en néerlandais, puis allemand, espagnol, italien | S par langue | Une fois le n° 1 ter fait. Néerlandais d'abord, pour la Belgique. Voir « Traductions » ci-dessous |
 | 11 | Déploiement automatique, audit de sécurité externe | M | Audit avant une grande ouverture |
 
 **Avis vocal (n° 2), proposition** : « Donner mon avis » dans « Profil et réglages », enregistrement de 60 s au plus, réécoute avant l'envoi, ou texte. Ce message va à l'équipe, pas à un contact : le dire à l'écran, et le chiffrer sur le téléphone avec une clé publique de l'équipe pour que le serveur ne puisse pas l'écouter. Micro demandé au premier usage. Quota par compte, suppression après 90 jours et avec le compte, lecture par un script `deploy/` comme les signalements. L'enregistreur existe (`VoiceRecorder`). À prévoir : politique de confidentialité, déclarations des stores. À trancher : qui écoute, et la durée de conservation.
 
 **Aperçu d'un lien (n° 3), proposition** : titre, site et petite image, préparés par le téléphone de **l'expéditeur** et envoyés dans le message chiffré. Jamais par le serveur (il verrait l'adresse), ni par le téléphone qui reçoit (le site aurait son adresse IP sans qu'il ait rien touché). Champ facultatif du contenu `text` (`content.ts`) : une app d'avant l'ignore et montre le texte. L'aperçu vient du téléphone d'un autre, il peut mentir : toujours afficher le vrai domaine, tiré du lien. Pas de page lisible (hors ligne, délai, connexion exigée) : lien simple, l'envoi n'attend pas. Rien dans la liste ni dans les citations. À trancher : actif d'office ou à activer dans les réglages (conseillé : le site visité voit l'adresse IP de l'expéditeur), et image dans le message ou par `media`. À prévoir : politique de confidentialité, déclarations des stores, `docs/RGPD.md`.
+
+**Traductions (n° 1 ter et 10), proposition** : langue du téléphone d'office, choix possible dans « Profil et réglages », anglais si la langue n'existe pas. Aujourd'hui tout est en français, écrit directement dans les écrans.
+- **App** : environ 290 lignes de texte à sortir vers un fichier par langue, avec un test qui refuse une langue incomplète. Dates : `fr-BE` est en dur dans `dates.ts` et `Conversation.tsx`. Demandes d'accès (contacts, photos, micro) : clé `locales` d'`app.json`, donc nouveau build.
+- **Serveur** : une centaine de messages d'erreur en français. Ajouter un code à côté du texte, que l'app traduit ; garder le texte, les apps installées l'affichent. Notification (« Nouveau message ») : le serveur ne connaît pas la langue. À trancher : la garder avec le jeton de notification (donnée de plus à déclarer) ou un texte neutre.
+- **Déjà prêts en anglais** : SMS de connexion, site, pages légales, fiche des stores. À traduire pour chaque autre langue. Pages légales : relues par quelqu'un qui parle la langue.
+- **Signalements et support** : ils arriveront aussi dans ces langues.
 
 ### Version ordinateur : évaluation (24/12/2026)
 
