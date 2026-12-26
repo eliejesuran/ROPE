@@ -9,11 +9,10 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 - [docs/TESTS-MANUELS.md](docs/TESTS-MANUELS.md) : essais sur iPhone
 - [docs/RGPD.md](docs/RGPD.md) : registre des traitements
 
-## État (25/12/2026)
+## État (26/12/2026)
 
 - **Production** : API `https://api.ropeapp.eu`, site `https://ropeapp.eu`. Test fermé : seuls les numéros de `REVIEW_ACCOUNTS` se connectent, aucun SMS envoyé.
-- **Messages cachés** : une app d'avant cette version affiche « demande une version plus récente » à la place. Mettre à jour **les deux** iPhone, après le serveur (nouvelle route `peek` : sans elle, la liste dit seulement « Nouveau message »).
-- **Groupes** : serveur et site en ligne depuis le 25/12 (`23265efa`), **pas encore essayés sur de vrais iPhone**. Le build iPhone lancé le 25/12 à 19 h 30 (`c4b9c8ba`) les contient, avec le bouton ＋ et la recherche générale. Il ne s'installe que sur les 2 premiers : pour le 3ᵉ, l'enregistrer puis refaire un build (voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md), « Ajouter un testeur »). On ne peut ajouter à un groupe que quelqu'un dont l'app à jour a été ouverte une fois (`users.groups_ready`).
+- **Groupes** : en ligne depuis le 25/12, **pas encore essayés sur de vrais iPhone**. Il faut le build interne `c4b9c8ba` ou plus récent, qui contient aussi les messages cachés, le bouton ＋ et la recherche générale. Quelqu'un dont l'app n'est pas à jour (`users.groups_ready` faux) peut être ajouté : ses messages l'attendent, sans notification ni pastille.
 - **iOS** : build interne (profil `preview`) pour 2 iPhone (un 3ᵉ à venir), à installer par-dessus l'ancien, jamais après suppression (messages perdus). Commit du dernier build : `cd mobile && npx eas-cli build:list --platform ios --limit 1` ; ce qui manque dedans : `git log <commit>.. -- mobile`.
 - **Android** : jamais essayé sur un appareil. Compte Google Play à créer.
 - **Avant l'ouverture au public** : SMSBOX (intégré, jamais essayé avec une vraie clé ; Infobip abandonné le 25/12, son code reste), 24 pays dont la Belgique, la France et Israël, voir [DEPLOIEMENT.md](docs/DEPLOIEMENT.md) « Passage à SMSBOX » ; `REVIEW_ACCOUNTS` vidé après la revue. Visuels refaits le 25/12 (`~/Twake/dossier-soumission/visuels/`) ; ceux de Google Play viennent de l'iPhone, à reprendre sur Android.
@@ -23,8 +22,8 @@ Messagerie privée chiffrée de bout en bout, compte = numéro de téléphone. B
 ```bash
 docker compose up -d && curl http://localhost:3000/health      # backend local, OTP 123456
 cd mobile && npx expo start --dev-client                       # adresse du backend déduite de Metro, port 3000
-cd backend && npm test                                         # 357 tests, ~1 min. ⚠ vide la base locale
-cd mobile && npx jest && npx tsc --noEmit                      # 605 tests + types
+cd backend && npm test                                         # 359 tests, ~1 min. ⚠ vide la base locale
+cd mobile && npx jest && npx tsc --noEmit                      # 620 tests + types
 cd mobile && npx expo-doctor                                   # après tout changement de dépendance, puis ouvrir l'app
 ```
 
@@ -46,7 +45,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 - `drEncrypt`/`drDecrypt` passent par le verrou par conversation (`withDRLock`).
 - Un message part par `outbox.add`, jamais par `api.messages.send` : c'est la file qui chiffre, renvoie et évite les doublons (`client_id`).
 - Toute nouvelle donnée locale : fichier chiffré (`secureFiles`), et effacée par `wipeAllCryptoState()` (copie en mémoire : `onWipe`).
-- Photo, vocal, réponse : `encodeContent`/`decodeContent` (`content.ts`). Jamais `plaintext` affiché tel quel. Nouveau genre de message : les apps installées l'affichent « demande une version plus récente », donc serveur et deux téléphones d'abord.
+- Photo, vocal, réponse : `encodeContent`/`decodeContent` (`content.ts`). Jamais `plaintext` affiché tel quel. Nouveau genre de message : les apps installées l'affichent « demande une version plus récente », donc serveur et deux téléphones d'abord. Genre accessoire (réaction) : l'envoyer avec `quiet: true`, les apps qui ne le connaissent pas n'affichent alors rien (`isQuiet`).
 - Un message reçu se déchiffre par `openReceived` (`inbox.ts`), jamais directement : la liste et la conversation peuvent vouloir le même au même moment. La liste ne crée ni ne refait jamais de session.
 - **Groupe** : clé du contenu chiffrée pour chaque membre (`groupCrypto.ts`). Nom et descriptions passent par `outbox.add` avec `silent`, jamais en clair au serveur. Réception par `receiveGroup`/`receiveUnreadGroup` seulement ; l'événement temps réel ne porte que `{groupId}`. Tout envoi porte `version` : 409 = relire les membres et rechiffrer.
 - Message caché : afficher par `summary()` ou après le toucher, jamais `content.text` dans un aperçu, une citation ou une copie. Discrétion d'affichage, pas un verrou : ne pas promettre plus.
@@ -113,7 +112,7 @@ cd mobile && npx expo-doctor                                   # après tout cha
 
 ## À faire : bugs ouverts
 
-Aucun bug grave connu. Corrigés les 24 et 25/12 : [HISTORIQUE.md](docs/HISTORIQUE.md), bugs 27 à 50.
+Aucun bug grave connu. Corrigés du 24 au 26/12 : [HISTORIQUE.md](docs/HISTORIQUE.md), bugs 27 à 53.
 
 | Priorité | Bug | Piste |
 |---|---|---|
@@ -132,6 +131,7 @@ Taille : S = un écran ou un fichier, M = app et serveur, L = nouvelle architect
 | **1. Avant l'ouverture** | | | |
 | 1 | État du message : reçu, lu | M | « En attente » et « Non envoyé » existent (`outbox`) ; manque ce qui se passe chez le contact. `delivered_at` veut dire aujourd'hui « conversation ouverte », pas « arrivé sur le téléphone » : à séparer sans fausser les non lus |
 | **2. Juste après** | | | |
+| 1 bis | Réactions à un message (👍 ❤️) | M | Décidé le 26/12 pour la version de janvier. À deux, le serveur doit savoir qu'un message est silencieux (ni notification, ni non lu), comme `silent` dans les groupes |
 | 2 | **Avis vocal à l'équipe de développement** | M | Voir ci-dessous |
 | 3 | **Aperçu d'un lien** (titre, image de la page) | M | Les adresses sont déjà cliquables (`links.ts`). Voir ci-dessous |
 | 4 | Vérification d'un contact (code de sécurité ou QR) | S | Le changement de clé est détecté, mais pas vérifiable |

@@ -85,7 +85,7 @@ Affichage (toute ouverture)  ──► messageStore d'abord, sans réseau ; puis
 - **Un seul chemin de réception** : l'événement temps réel ne contient que `{groupId}`. L'app lit `GET /messages`, déchiffre, range, puis `POST /messages/read` efface ses enveloppes. Rien n'est perdu si elle est fermée au milieu.
 - **Arrivé et parti** : un nouveau membre ne voit pas les anciens messages, un membre retiré garde ceux qu'il a déjà reçus, en lecture seule.
 - **Durée** : contenu effacé dès que tous l'ont reçu, 90 jours au plus ; auteur et date, 30 jours. Photos et vocaux : dès que tous les ont reçus, 14 jours au plus. Au-delà de 100 Mo en attente, les plus anciens fichiers de groupe cèdent leur place.
-- **Règles** (toutes vérifiées par le serveur) : 30 membres, 100 groupes par compte, 20 créations et 200 ajouts par jour. On n'ajoute que quelqu'un avec qui l'on a une conversation, sans blocage entre les deux, et dont l'app connaît les groupes (`users.groups_ready`). Le dernier administrateur parti, le plus ancien membre le devient. Un groupe vide est effacé.
+- **Règles** (toutes vérifiées par le serveur) : 30 membres, 100 groupes par compte, 20 créations et 200 ajouts par jour. On n'ajoute que quelqu'un avec qui l'on a une conversation, sans blocage entre les deux. Une app d'avant les groupes (`users.groups_ready` faux) n'empêche pas l'ajout : les messages attendent sa mise à jour, sans notification ni pastille. Le dernier administrateur parti, le plus ancien membre à jour le devient. Un groupe vide est effacé.
 - **Blocage** : la personne bloquée reste dans le groupe, celui qui a bloqué ne reçoit plus ses messages. Rien ne le lui dit.
 
 ## Aperçu dans la liste (`inbox.ts`)

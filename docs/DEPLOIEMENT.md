@@ -72,7 +72,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 - Les numéros listés se connectent avec leur code fixe ; tout autre numéro reçoit une erreur (l'envoi du SMS échoue) : personne d'autre ne peut créer de compte.
 - Les codes servent de mot de passe pendant le test : à transmettre en privé. Après quelques essais faux, le serveur exige un nouveau code.
 - **Passage à SMSBOX** : à faire à l'ouverture, pas avant. Dès que la clé est là, **tout numéro d'un pays de `SMS_SENDERS` peut créer un compte**.
-  1. Publier le site : la politique de confidentialité (FR et EN) y cite SMSBOX, la Belgique et les 13 mois. À faire avant le premier SMS envoyé à un utilisateur.
+  1. ✅ Site publié le 26/12 : la politique de confidentialité (FR et EN) cite SMSBOX, la Belgique et les 13 mois.
   2. Clé dans *Settings → API* chez SMSBOX : service **SMS** seulement, adresse IP du serveur.
   3. Dans `.env.production` : `SMSBOX_API_KEY=…`, `SMS_SENDERS` avec les pays ouverts (ci-dessous ; en Belgique le nom n'est pas utilisé, SMSBOX met son 8xxx), `SMS_MAX_PER_DAY=50` tant que le crédit est petit (250 crédits = environ 156 SMS). Les lignes `INFOBIP_*` ne servent plus. Pays choisis le 25/12 (1,6 crédit, plus Israël à 3,8), les mêmes que sur l'App Store :
      ```
@@ -86,7 +86,7 @@ REVIEW_ACCOUNTS=+32470000000:CODE1,+32480000000:CODE2   # un code à 6 chiffres 
 Deux choses sans lien entre elles : le numéro sur le serveur (droit de se connecter), et l'iPhone chez Apple (droit d'installer l'app).
 
 1. **iPhone** : `cd mobile && npx eas-cli device:create` → « Website » → ouvrir le lien dans Safari **sur cet iPhone**, installer le profil. À faire **avant** le build : la liste des appareils est figée dedans.
-2. **Build**, dans un terminal, sans `--non-interactive` : `npx eas-cli build --profile preview --platform ios`. Se connecter à Apple et cocher **tous** les iPhone : c'est ce qui refait le profil d'installation. Durée très variable selon la file d'attente : de 4 min à plus de 3 h le 25/12.
+2. **Build**, dans un terminal, sans `--non-interactive` : `npx eas-cli build --profile preview --platform ios`. Se connecter à Apple et cocher **tous** les iPhone : c'est ce qui refait le profil d'installation. 3 à 5 minutes, attente comprise (`eas build:list` affiche des heures de fin fausses, `--json` donne les vraies). Offre gratuite : 15 builds iPhone par mois, le reste se lit avec `eas account:usage`.
 3. **Serveur** : ajouter `,+numéro:code` à la fin de `REVIEW_ACCOUNTS` dans `.env.production` (sans espace, 6 chiffres au hasard), puis `docker compose --env-file .env.production -f docker-compose.prod.yml up -d`. Modifier le fichier ne suffit pas : il n'est lu qu'au démarrage.
 
 ## Sauvegardes

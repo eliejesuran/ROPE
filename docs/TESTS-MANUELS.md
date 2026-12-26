@@ -70,7 +70,7 @@ Au simulateur : au premier enregistrement, macOS demande d'autoriser le micro du
 
 ## Groupes
 Les **deux** iPhone doivent avoir la nouvelle version, et l'avoir ouverte une fois après la mise à jour du serveur. Avec deux téléphones, un groupe de deux suffit ; à plusieurs, voir les robots plus bas.
-1. Bouton **＋** en bas à droite → « Un groupe » → nom, description facultative, membres → « Créer le groupe ». L'autre iPhone le voit apparaître, avec son nom. Un contact dont l'app n'est pas à jour → « mettez d'abord ROPE à jour »
+1. Bouton **＋** en bas à droite → « Un groupe » → nom, description facultative, membres → « Créer le groupe ». L'autre iPhone le voit apparaître, avec son nom. Un contact dont l'app n'est pas à jour est ajouté quand même : il découvre le groupe et ses messages après sa mise à jour
 2. Écrire, répondre, envoyer une photo et un vocal, un message caché, un éphémère → même comportement qu'à deux, avec le nom de l'auteur en couleur
 3. ⋯ → « Votre description » → « Papa de Léo » : elle apparaît chez l'autre, en petit, à côté du nom. La vider l'enlève
 4. ⋯ → « Groupe en silencieux » → l'autre écrit : pas de notification, pas de pastille sur l'icône, compteur **gris** dans la liste et 🔕
