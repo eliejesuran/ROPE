@@ -110,6 +110,11 @@ async function shareGroup(a, b) {
   return rows.length > 0;
 }
 
+/**
+ * L'app de `userId` connaît les groupes. Avant cela, on peut l'ajouter : ses
+ * messages l'attendent, mais sans notification ni pastille, que son app
+ * d'avant ne saurait ni ouvrir ni effacer.
+ */
 async function markReady(userId) {
   await pool.query('UPDATE users SET groups_ready = TRUE WHERE id = $1 AND NOT groups_ready', [userId]);
 }
@@ -122,7 +127,7 @@ async function markReady(userId) {
  */
 async function checkInvited(client, inviterId, ids) {
   const { rows } = await client.query(
-    `SELECT COALESCE(u.display_name, '…' || u.phone_last4) AS name, u.groups_ready,
+    `SELECT COALESCE(u.display_name, '…' || u.phone_last4) AS name,
             (u.suspended_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM blocks b
                              WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
@@ -136,10 +141,6 @@ async function checkInvited(client, inviterId, ids) {
   if (rows.length !== ids.length) throw new UserError('Une de ces personnes n\'est pas dans vos contacts ROPE.', 403);
   const refused = rows.filter((u) => !u.reachable).map((u) => u.name);
   if (refused.length) throw new UserError(`Impossible d'ajouter ${refused.join(', ')} à un groupe.`, 403);
-  const old = rows.filter((u) => !u.groups_ready).map((u) => u.name);
-  if (old.length) {
-    throw new UserError(`${old.join(', ')} : mettez d'abord ROPE à jour sur ${old.length > 1 ? 'leurs téléphones' : 'son téléphone'}, puis ouvrez l'app une fois.`, 409);
-  }
 }
 
 async function insertMembers(client, groupId, ids) {
@@ -187,13 +188,14 @@ async function addMembers(userId, groupId, ids) {
   });
 }
 
-/** Sans administrateur, le plus ancien membre le devient. Sans membre, le groupe disparaît. */
+/** Sans administrateur, le plus ancien membre dont l'app est à jour le devient. Sans membre, le groupe disparaît. */
 async function repair(client, groupId) {
   await client.query(
     `UPDATE group_members SET is_admin = TRUE
      WHERE group_id = $1
        AND user_id = (SELECT gm.user_id FROM group_members gm JOIN users u ON u.id = gm.user_id
-                      WHERE gm.group_id = $1 AND ${ACTIVE} ORDER BY gm.joined_at, gm.user_id LIMIT 1)
+                      WHERE gm.group_id = $1 AND ${ACTIVE}
+                      ORDER BY u.groups_ready DESC, gm.joined_at, gm.user_id LIMIT 1)
        AND NOT EXISTS (SELECT 1 FROM group_members gm JOIN users u ON u.id = gm.user_id
                        WHERE gm.group_id = $1 AND gm.is_admin AND ${ACTIVE})`, [groupId]);
   await client.query(
@@ -313,7 +315,7 @@ async function storeMessage(senderId, groupId, { id, version, ciphertext, iv, en
     if (version !== current) throw new UserError(CHANGED, 409);
 
     const { rows: others } = await client.query(
-      `SELECT u.id, k.ik_pub, gm.muted,
+      `SELECT u.id, k.ik_pub, (gm.muted OR NOT u.groups_ready) AS quiet,
               EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = u.id AND b.blocked_id = $2) AS blocks_sender
        FROM group_members gm JOIN users u ON u.id = gm.user_id JOIN device_keys k ON k.user_id = u.id
        WHERE gm.group_id = $1 AND gm.user_id <> $2 AND ${ACTIVE}`,
@@ -346,7 +348,7 @@ async function storeMessage(senderId, groupId, { id, version, ciphertext, iv, en
     if (mediaId) await attachMedia(client, mediaId, message, recipients);
     return {
       message,
-      recipients: recipients.map((u) => ({ id: u.id, muted: u.muted, envelope: given.get(u.id).data })),
+      recipients: recipients.map((u) => ({ id: u.id, quiet: u.quiet, envelope: given.get(u.id).data })),
       repeated: false,
     };
   });
@@ -390,13 +392,14 @@ async function markRead(userId, groupId, ids) {
   if (rows.length) await dropConsumed(pool, 'm.id = ANY($1)', [rows.map((r) => r.message_id)]);
 }
 
-/** Non lus de tous ses groupes, sauf ceux qu'il a mis en silencieux : la pastille. */
+/** Non lus de tous ses groupes, sauf ceux qu'il a mis en silencieux : la pastille. Rien si son app ignore les groupes. */
 async function countUnreadInGroups(userId) {
   const { rows } = await pool.query(
     `SELECT COUNT(*)::int AS n
      FROM group_envelopes e JOIN group_messages m ON m.id = e.message_id
      JOIN group_members gm ON gm.group_id = m.group_id AND gm.user_id = e.recipient_id
-     WHERE e.recipient_id = $1 AND NOT m.silent AND NOT gm.muted
+     JOIN users u ON u.id = e.recipient_id
+     WHERE e.recipient_id = $1 AND NOT m.silent AND NOT gm.muted AND u.groups_ready
        AND (m.expires_at IS NULL OR m.expires_at > NOW())`, [userId]);
   return rows[0].n;
 }

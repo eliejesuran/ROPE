@@ -159,7 +159,7 @@ router.post('/:groupId/messages', route('send', async (req, res) => {
   for (const r of recipients) {
     announceMessage(r.id, groupId);
     // Enregistré : une notification qui échoue ne fait pas échouer l'envoi
-    if (!input.silent && !r.muted && !isOnline(r.id)) {
+    if (!input.silent && !r.quiet && !isOnline(r.id)) {
       notify(r.id, groupId, 'Vous avez reçu un message chiffré dans un groupe.')
         .catch((err) => logger.error('Push notification failed', { error: err.message }));
     }

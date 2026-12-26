@@ -144,14 +144,29 @@ describe('créer un groupe', () => {
     expect((await create(ana, [bob, cleo])).body.error).toBe(refusal);
   });
 
-  it('app pas à jour : refusé, avec le nom de la personne', async () => {
+  it('app pas à jour : ajoutée quand même, et le groupe vit sans elle', async () => {
     const eve = await person('+32471000005', { ready: false });
     await meet(ana, eve);
     const res = await create(ana, [bob, eve]);
-    expect(res.status).toBe(409);
-    expect(res.body.error).toMatch(/^…0005 : mettez d'abord ROPE à jour/);
-    await as(eve, 'get', '/api/groups');
-    expect((await create(ana, [bob, eve])).status).toBe(201);
+    expect(res.status).toBe(201);
+    const g = res.body.group.id;
+    expect(names(res.body.group)).toEqual(ids(ana, bob, eve));
+    expect((await say(ana, g)).status).toBe(201);
+    expect(await inbox(bob, g)).toHaveLength(1);
+    // Une fois à jour : le groupe est là, avec ce qui s'y est écrit
+    const [group] = (await as(eve, 'get', '/api/groups')).body.groups;
+    expect(group).toMatchObject({ id: g, unread_count: 1 });
+    expect(await inbox(eve, g)).toHaveLength(1);
+  });
+
+  it('app pas à jour : jamais administratrice si quelqu\'un d\'autre peut l\'être', async () => {
+    const eve = await person('+32471000005', { ready: false });
+    await meet(ana, eve);
+    const g = (await create(ana, [eve])).body.group.id;
+    await as(ana, 'post', `/api/groups/${g}/members`).send({ memberIds: [bob.id] });
+    await as(ana, 'delete', `/api/groups/${g}/members/${ana.id}`);
+    const { members } = await read(bob, g);
+    expect(members.filter((m) => m.is_admin).map((m) => m.id)).toEqual([bob.id]);
   });
 
   it('entrées mal formées : 400, jamais 500', async () => {
@@ -515,6 +530,21 @@ describe('notifications', () => {
     expect((await as(cleo, 'get', '/api/groups')).body.groups[0].muted).toBe(false);
     await as(bob, 'put', `/api/groups/${g}/muted`).send({ muted: false });
     expect(await countUnread(bob.id)).toBe(1);
+  });
+
+  it('app pas à jour : ni notification, ni pastille, jusqu\'à sa mise à jour', async () => {
+    const g = await trio();
+    await pool.query('UPDATE users SET groups_ready = FALSE WHERE id = $1', [bob.id]);
+    await say(ana, g);
+    await settled();
+    expect(sendPushNotifications.mock.calls.map((c) => c[0])).toEqual([[`ExponentPushToken[${cleo.phone}]`]]);
+    expect(await countUnread(bob.id)).toBe(0);
+    await as(bob, 'get', '/api/groups');
+    expect(await countUnread(bob.id)).toBe(1);
+    sendPushNotifications.mockClear();
+    await say(ana, g);
+    await settled();
+    expect(sendPushNotifications).toHaveBeenCalledTimes(2);
   });
 
   it('nom ou description changés : aucune notification', async () => {
